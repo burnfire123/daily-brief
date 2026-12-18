@@ -4,9 +4,10 @@ import html
 import json
 import logging
 import os
+import re
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import config as config_mod
@@ -16,6 +17,15 @@ from .store import Store
 from .telegram import Telegram
 
 log = logging.getLogger("daily_brief")
+
+
+MAX_LOOKBACK_DAYS = 60
+# The menu Telegram shows next to the input field.
+COMMANDS = [
+    {"command": "digest", "description": "Mailurile noi; cu un număr, ultimele N zile"},
+    {"command": "monitor", "description": "Versiune, conturi, consum"},
+    {"command": "help", "description": "Comenzi și butoane"},
+]
 
 
 def next_run(times: list[str], tz: ZoneInfo, now: datetime) -> datetime | None:
@@ -35,6 +45,7 @@ class Bot:
         self.store = Store(cfg.data_dir / "daily-brief.sqlite")
         self.tg = Telegram(cfg.telegram_token, cfg.telegram_chat_id)
         self.accounts = {a.name: a for a in cfg.accounts}
+        self.started = datetime.now(ZoneInfo(cfg.timezone))
 
     def digest(self, manual: bool = False) -> None:
         digest.run(self.cfg, self.store, self.tg, manual)
@@ -67,8 +78,10 @@ class Bot:
             return
         action, _, arg = (cq.get("data") or "").partition(":")
         if action == "d":
-            row = self.store.item(int(arg))
-            group, rows = (row["grp"], [row]) if row else (None, [])
+            # d:<group>:<item>; buttons sent before mails could be in several digests carry only the item.
+            group, _, item = arg.rpartition(":")
+            row = self.store.item(int(item))
+            group, rows = (group or (row and row["grp"]), [row] if row else [])
         elif action in ("dl", "ok", "sl"):
             group = arg
             rows = [r for r in self.store.group_items(group)
@@ -98,17 +111,74 @@ class Bot:
     def on_message(self, message: dict) -> None:
         if message.get("chat", {}).get("id") != self.cfg.telegram_chat_id:
             return
-        text = (message.get("text") or "").strip()
-        if text.startswith("/digest"):
-            self.digest(manual=True)
-        elif text.startswith("/start") or text.startswith("/help"):
-            self.tg.send("Scrie /digest pentru un rezumat al mailurilor noi.")
+        command, _, rest = (message.get("text") or "").strip().partition(" ")
+        command = command.split("@")[0]
+        if command == "/digest":
+            if not rest.strip():
+                self.digest(manual=True)
+            elif rest.strip().isdigit() and 1 <= int(rest) <= MAX_LOOKBACK_DAYS:
+                self.tg.send(f"⏳ Adun mailurile din ultimele {int(rest)} zile…")
+                digest.lookback(self.cfg, self.store, self.tg, int(rest))
+            else:
+                self.tg.send(f"Scrie /digest sau /digest 7, cu un număr de zile între 1 și {MAX_LOOKBACK_DAYS}.")
+        elif command == "/monitor":
+            self.tg.send(self.monitor_text())
+        elif command in ("/help", "/start"):
+            self.tg.send(self.help_text())
+
+    def help_text(self) -> str:
+        times = " și ".join(self.cfg.digest_times)
+        return "\n".join([
+            "<b>Comenzi</b>",
+            "/digest: mailurile noi de la ultimul digest",
+            f"/digest 7: toate mailurile din ultimele 7 zile, și cele deja arătate (cel mult {MAX_LOOKBACK_DAYS})",
+            "/monitor: versiune, conturi, consum",
+            "/help: mesajul ăsta",
+            "",
+            "<b>Butoane</b>",
+            "🗑 3: mută mailul 3 în coșul de gunoi",
+            "👀 Arată-le: lista mailurilor neimportante",
+            "🗑 Neimportante: le mută pe toate în coș",
+            "✓ Păstrează restul: închide digestul fără să șteargă nimic",
+            "",
+            f"Digest automat la {times}." if times else "Digest automat: oprit, doar la /digest.",
+        ])
+
+    def monitor_text(self) -> str:
+        tz = ZoneInfo(self.cfg.timezone)
+        now = datetime.now(tz)
+        version_file = self.cfg.data_dir / "version"
+        version = version_file.read_text().strip() if version_file.exists() else "necunoscută"
+        due = next_run(self.cfg.digest_times, tz, now)
+        lines = ["🩺 <b>Stare</b>",
+                 f"Versiune: {html.escape(version)}",
+                 f"Rulează din {self.started:%d.%m %H:%M}",
+                 f"Următorul digest: {due:%d.%m %H:%M}" if due else "Digest automat: oprit",
+                 "", "<b>Conturi</b> (mailuri în ultimele 24 h)"]
+        for a in self.cfg.accounts:
+            try:
+                with MailSource(a) as src:
+                    lines.append(f"✓ {html.escape(a.name)}: {src.count_since(1)}")
+            except Exception as e:
+                lines.append(f"✗ {html.escape(a.name)}: {html.escape(str(e))[:150]}")
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        lines += ["", "<b>Consum</b> (preț API, inclus în abonament)"]
+        for label, since in (("Azi", f"{today:%Y-%m-%d %H:%M:%S}"),
+                             ("Luna asta", digest.month_start(now)), ("De la început", None)):
+            u = self.store.usage_total(since)
+            lines.append(f"{label}: {digest.usd(u['cost_usd'])}, {u['digests']} digesturi, {u['mails']} mailuri rezumate")
+        stats = self.store.stats()
+        size = (self.cfg.data_dir / "daily-brief.sqlite").stat().st_size / 1e6
+        lines += ["", f"Bază de date: {stats['items']} mailuri ({stats['deleted']} șterse), "
+                      f"{size:.1f} MB".replace(".", ",")]
+        return "\n".join(lines)
 
     def run_forever(self, stop=lambda: False, offset: int | None = None) -> int | None:
         """Serve until stop() is true; returns the Telegram offset so a restart skips handled updates."""
         tz = ZoneInfo(self.cfg.timezone)
         due = next_run(self.cfg.digest_times, tz, datetime.now(tz))
         log.info("bot started; next scheduled digest: %s", due)
+        self.safely(lambda: self.tg.call("setMyCommands", commands=COMMANDS), "setMyCommands")
         while not stop():
             now = datetime.now(tz)
             if due and now >= due:
@@ -157,7 +227,7 @@ def cmd_preview(args) -> None:
     mails = [Mail("preview", 0, i, "", m["from"], m["subject"], m["body"][:300]) for i, m in enumerate(raw)]
     cfg = llm.LlmConfig(model=args.model)
     t = time.time()
-    summaries = llm.summarize(mails, cfg)
+    summaries, usage = llm.summarize(mails, cfg)
     rows = [{"id": i, "account": m.account, "sender": m.sender, "subject": m.subject, "status": "pending",
              "summary": s.text if s else None, "importance": s.importance if s else None,
              "category": s.category if s else None} for i, (m, s) in enumerate(zip(mails, summaries))]
@@ -166,6 +236,8 @@ def cmd_preview(args) -> None:
     for row in buttons:
         print("  [" + "] [".join(label for label, _ in row) + "]")
     print(f"({len(mails)} mails, {time.time() - t:.1f} s)")
+    print(digest.usage_text(len(mails), usage, {"cost_usd": usage.cost_usd, "digests": 1},
+                            {"cost_usd": usage.cost_usd, "digests": 1}))
 
 
 def _mtime(path: str) -> float | None:
@@ -220,11 +292,11 @@ def cmd_digest(cfg: config_mod.Config, days: int | None, account: str | None) ->
         cfg = dataclasses.replace(cfg, accounts=[a for a in cfg.accounts if a.name == account])
         if not cfg.accounts:
             raise SystemExit(f"no enabled account named {account!r}")
-    bot = Bot(dataclasses.replace(cfg, first_run_days=days) if days is not None else cfg)
-    if days is not None:
-        for a in bot.cfg.accounts:
-            bot.store.forget_mailbox(a.name)
-    bot.digest(manual=True)
+    bot = Bot(cfg)
+    if days is None:
+        bot.digest(manual=True)
+    else:
+        digest.lookback(cfg, bot.store, bot.tg, days)
 
 
 def cmd_accounts(cfg: config_mod.Config, days: int) -> None:
@@ -251,11 +323,12 @@ def main() -> None:
 
     command("run", "run the Telegram bot and the scheduled digests")
     d = command("digest", "send one digest now and exit")
-    d.add_argument("--days", type=int, help="look back this many days instead of from the last digest; "
-                                            "mails already in a digest are left out")
+    d.add_argument("--days", type=int, help="every mail of the last N days, also those already in a digest "
+                                            "(as /digest N in the chat)")
     d.add_argument("--account", help="only this account")
     a = command("accounts", "log in to every account and count its recent mail")
     a.add_argument("--days", type=int, default=1)
+    command("monitor", "print what /monitor shows in the chat")
     n = command("notify", "send one message to the chat and exit")
     n.add_argument("text")
     c = sub.add_parser("chat-id", help="show chat ids that wrote to the bot")
@@ -283,6 +356,8 @@ def main() -> None:
         Telegram(cfg.telegram_token, cfg.telegram_chat_id).send(html.escape(args.text))
     elif args.cmd == "digest":
         cmd_digest(cfg, args.days, args.account)
+    elif args.cmd == "monitor":
+        print(re.sub(r"</?[a-z]+>", "", html.unescape(Bot(cfg).monitor_text())))
     elif args.cmd == "accounts":
         cmd_accounts(cfg, args.days)
 

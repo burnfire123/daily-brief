@@ -43,12 +43,15 @@ The image has a `daily-brief` command; run it in the running container:
 
 ```sh
 docker compose exec daily-brief daily-brief accounts --days 14   # log in to every account, count recent mail
-docker compose exec daily-brief daily-brief digest --days 14     # send a digest of the last 14 days now
+docker compose exec daily-brief daily-brief digest --days 14     # every mail of the last 14 days, also those already shown
+docker compose exec daily-brief daily-brief monitor              # version, account logins, consumption
 docker compose exec daily-brief daily-brief digest --account "Gmail muncă" --days 3
 docker compose exec daily-brief daily-brief notify "test"
 ```
 
-`digest --days` leaves out mail that was already in a digest. On the old home server the command is `docker-compose`.
+On the old home server the command is `docker-compose`.
+
+In the chat: `/digest`, `/digest 7` (the last 7 days, also mail already shown), `/monitor` and `/help`. After a digest that called the model, a second message shows its tokens, time and API-equivalent price with the month's and all-time totals; the subscription covers it, nothing is billed.
 
 ## Try the model without mail or Telegram
 

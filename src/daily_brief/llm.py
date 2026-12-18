@@ -33,6 +33,29 @@ SCHEMA = {
 
 
 @dataclass
+class Usage:
+    """What the model calls of one digest used, as claude -p reports it. cost_usd is the API
+    price of the same tokens; on the subscription it is not billed, only counted against its limits."""
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float = 0.0
+    seconds: float = 0.0
+
+    def __add__(self, other: "Usage") -> "Usage":
+        return Usage(*(a + b for a, b in zip(self.__dict__.values(), other.__dict__.values())))
+
+    @classmethod
+    def from_result(cls, result: dict) -> "Usage":
+        u = result.get("usage") or {}
+        return cls(1, u.get("input_tokens", 0), u.get("output_tokens", 0),
+                   u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
+                   result.get("total_cost_usd", 0.0), result.get("duration_ms", 0) / 1000)
+
+
+@dataclass
 class Summary:
     category: str
     importance: int
@@ -81,7 +104,8 @@ def _run_claude_cli(prompt: str, cfg: LlmConfig) -> dict:
         "--no-session-persistence",
         "--setting-sources", "project",
     ]
-    env = dict(os.environ)
+    # Without thinking a batch takes a fifth of the time and a quarter of the tokens, with the same summaries.
+    env = {**os.environ, "MAX_THINKING_TOKENS": "0"}
     if cfg.oauth_token:
         env["CLAUDE_CODE_OAUTH_TOKEN"] = cfg.oauth_token
     # An empty working directory keeps any CLAUDE.md or project settings out of the call.
@@ -96,18 +120,21 @@ def _run_claude_cli(prompt: str, cfg: LlmConfig) -> dict:
     structured = result.get("structured_output")
     if structured is None:
         structured = json.loads(result.get("result") or "{}")
-    return structured
+    return structured, Usage.from_result(result)
 
 
 PROVIDERS = {"claude-cli": _run_claude_cli}
 
 
-def summarize(mails: list[Mail], cfg: LlmConfig) -> list[Summary | None]:
+def summarize(mails: list[Mail], cfg: LlmConfig) -> tuple[list[Summary | None], Usage]:
     run = PROVIDERS.get(cfg.provider)
     if run is None:
         raise LlmError(f"unknown llm provider {cfg.provider!r}")
     out: list[Summary | None] = []
+    usage = Usage()
     for start in range(0, len(mails), cfg.batch_size):
         batch = mails[start:start + cfg.batch_size]
-        out.extend(parse_result(run(build_prompt(batch), cfg), len(batch)))
-    return out
+        structured, used = run(build_prompt(batch), cfg)
+        out.extend(parse_result(structured, len(batch)))
+        usage += used
+    return out, usage

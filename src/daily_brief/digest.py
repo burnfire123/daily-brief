@@ -2,7 +2,7 @@ import html
 import logging
 import uuid
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from . import llm
@@ -43,7 +43,7 @@ def run(cfg: Config, store: Store, tg: Telegram, manual: bool = False) -> None:
     found, errors = collect(cfg, store)
     mails = [m for _, _, _, fresh in found for m in fresh]
     try:
-        summaries = llm.summarize(mails, cfg.llm) if mails else []
+        summaries, usage = llm.summarize(mails, cfg.llm) if mails else ([], None)
     except Exception as e:
         # Mailbox state is not advanced, so the same mails come back next time.
         log.exception("summarizing failed")
@@ -55,15 +55,79 @@ def run(cfg: Config, store: Store, tg: Telegram, manual: bool = False) -> None:
         store.set_mailbox_state(account, validity, highest)
     if not ids and not errors and not manual:
         return
+    _send(cfg, store, tg, ids, errors, usage, len(mails))
 
+
+def lookback(cfg: Config, store: Store, tg: Telegram, days: int) -> None:
+    """Every mail still in the inboxes from the last `days` days, also those an earlier digest
+    showed. Only mails never summarized go to the model; the saved positions stay as they are."""
+    mails, errors = [], []
+    for account in cfg.accounts:
+        try:
+            with MailSource(account) as src:
+                mails += src.fetch_new(None, None, days, cfg.body_chars)[2]
+        except Exception as e:
+            log.exception("fetching %s failed", account.name)
+            errors.append(f"{account.name}: {e}")
+    new = [m for m in mails if not store.known(m.key)]
+    try:
+        summaries, usage = llm.summarize(new, cfg.llm) if new else ([], None)
+    except Exception as e:
+        log.exception("summarizing failed")
+        tg.send(f"⚠️ Digestul nu s-a putut face: {html.escape(str(e))[:500]}")
+        return
+    for m, s in zip(new, summaries):
+        store.add_item(m, s)
+    ids = []
+    for m in mails:
+        row = store.item_by_key(m.key)
+        if row["status"] == "kept":
+            # Kept in an earlier digest; here it gets its delete button again.
+            store.set_status(row["id"], "pending")
+        ids.append(row["id"])
+    _send(cfg, store, tg, ids, errors, usage, len(new), f"ultimele {days} zile")
+
+
+def _send(cfg, store, tg, ids, errors, usage, summarized: int, title: str = "") -> None:
     group = uuid.uuid4().hex[:12]
     store.set_group(ids, group)
     now = datetime.now(ZoneInfo(cfg.timezone))
-    header = f"📬 <b>{now:%d.%m %H:%M}</b>"
+    header = f"📬 <b>{now:%d.%m %H:%M}</b>" + (f" · {title}" if title else "")
     for err in errors:
         header += f"\n⚠️ {html.escape(err)[:300]}"
     store.add_digest(group, header)
     tg.send(*render(group, header, store.group_items(group)))
+    if usage:
+        store.add_usage(group, summarized, usage)
+        tg.send(usage_text(summarized, usage, store.usage_total(month_start(now)), store.usage_total()))
+
+
+def month_start(now: datetime) -> str:
+    """The first of now's month, in the UTC form the store's timestamps use."""
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return f"{start:%Y-%m-%d %H:%M:%S}"
+
+
+def usage_text(mails: int, u: llm.Usage, month, total) -> str:
+    """The model's consumption for one digest, sent after it. The price is what the API would
+    charge for the same tokens; the subscription bills nothing extra."""
+    minutes, seconds = divmod(round(u.seconds), 60)
+    took = f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
+    return (f"📊 {mails} {'mail' if mails == 1 else 'mailuri'}, {u.calls} "
+            f"{'apel' if u.calls == 1 else 'apeluri'} Haiku, {took}\n"
+            f"Tokeni: {_k(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens)} intrare "
+            f"({_k(u.cache_read_tokens)} din cache), {_k(u.output_tokens)} ieșire\n"
+            f"Preț API: {usd(u.cost_usd)}, inclus în abonament\n"
+            f"Luna asta: {usd(month['cost_usd'])} în {month['digests']} digesturi · "
+            f"De la început: {usd(total['cost_usd'])} în {total['digests']}")
+
+
+def _k(n: int) -> str:
+    return f"{n / 1000:.1f}k".replace(".", ",") if n >= 1000 else str(n)
+
+
+def usd(x: float) -> str:
+    return f"{x:.3f} $".replace(".", ",")
 
 
 def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, list]:
@@ -85,7 +149,7 @@ def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, 
         if r["status"] == "deleted":
             line = f"<s>{line}</s>"
         elif r["status"] == "pending":
-            item_buttons.append((f"🗑 {n}", f"d:{r['id']}"))
+            item_buttons.append((f"🗑 {n}", f"d:{group}:{r['id']}"))
         lines.append(line)
 
     # Telegram allows 100 buttons per message; the rest of the keyboard needs at most 3.

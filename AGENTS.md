@@ -11,7 +11,11 @@ A personal digest bot: it reads new mail from several IMAP accounts, has Claude 
 | Build the image | `docker build -t daily-brief .` |
 | Helpers inside the running container (on the server, in `~/daily-brief`) | `docker-compose exec daily-brief daily-brief <command>` |
 
-Container commands (`daily-brief --help`): `accounts [--days N]` logs in to every account and counts its recent mail; `digest [--days N] [--account NAME]` sends a digest now, optionally looking back N days; `notify TEXT` writes to the chat. When a task needs something done in the container more than once, add a command here instead of running ad hoc Python in it.
+Container commands (`daily-brief --help`): `accounts [--days N]` logs in to every account and counts its recent mail; `digest [--days N] [--account NAME]` sends a digest now, with `--days` every mail of the last N days, also those already shown; `monitor` prints what `/monitor` shows; `notify TEXT` writes to the chat.
+
+Chat commands: `/digest`, `/digest N` (the same look-back), `/monitor` (version, account logins, model consumption, database size), `/help`. They are registered as the bot's menu with `setMyCommands` at startup; a new command goes into `COMMANDS`, `on_message` and `help_text` in `app.py`.
+
+After each digest that called the model, a second message reports its tokens, time and API-equivalent price, plus the month and all-time totals (table `usage`). The price is not billed: the subscription covers it. `claude -p` runs with `MAX_THINKING_TOKENS=0`: thinking made each batch about five times slower and four times more expensive without better summaries. When a task needs something done in the container more than once, add a command here instead of running ad hoc Python in it.
 
 ## Deploying
 
@@ -36,7 +40,7 @@ Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests
 - `src/daily_brief/digest.py`: collect, summarize, store and render one digest.
 - `src/daily_brief/sources/mail.py`: IMAP (fetch new, count, move to trash).
 - `src/daily_brief/llm.py`: the `claude -p` call, system prompt and output schema.
-- `src/daily_brief/store.py`: SQLite in `data/` (mailbox positions, items, digests).
+- `src/daily_brief/store.py`: SQLite in `data/` (mailbox positions, items, digests and which items each shows, usage).
 - `src/daily_brief/config.py` + `config.schema.json`: loading and validation.
 - `deploy/update.sh`: the server side of CD.
 - Planned sources (not started): calendars, open work to-dos from Notion, absences from absence.io; each would go into `src/daily_brief/sources/`.

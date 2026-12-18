@@ -123,7 +123,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(lines[1], "1. ❗<b>Lidl</b>: urgent")
         self.assertIn("Oferte &lt;b&gt;", text)
         self.assertEqual(lines[-1], "+2 neimportante: 1 reclamă, 1 social")
-        self.assertEqual(buttons[0], [("🗑 1", "d:3"), ("🗑 2", "d:2"), ("🗑 3", "d:4")])
+        self.assertEqual(buttons[0], [("🗑 1", "d:g1:3"), ("🗑 2", "d:g1:2"), ("🗑 3", "d:g1:4")])
         self.assertEqual(buttons[1], [("👀 Arată-le", "sl:g1"), ("🗑 Neimportante (1)", "dl:g1")])
         self.assertEqual(buttons[2], [("✓ Păstrează restul", "ok:g1")])
 
@@ -159,6 +159,73 @@ class RenderTest(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(digest.render("g", "H", []), ("H\nNiciun mail nou.", []))
+
+
+class UsageTest(unittest.TestCase):
+    def test_from_result_and_sum(self):
+        r = {"usage": {"input_tokens": 10, "output_tokens": 500, "cache_read_input_tokens": 3000,
+                       "cache_creation_input_tokens": 200}, "total_cost_usd": 0.0123, "duration_ms": 61500}
+        u = llm.Usage.from_result(r) + llm.Usage.from_result(r)
+        self.assertEqual(u, llm.Usage(2, 20, 1000, 6000, 400, 0.0246, 123.0))
+        text = digest.usage_text(58, u, {"cost_usd": 0.1, "digests": 3}, {"cost_usd": 0.5, "digests": 9})
+        self.assertEqual(text.split("\n"), [
+            "📊 58 mailuri, 2 apeluri Haiku, 2 min 3 s",
+            "Tokeni: 6,4k intrare (6,0k din cache), 1,0k ieșire",
+            "Preț API: 0,025 $, inclus în abonament",
+            "Luna asta: 0,100 $ în 3 digesturi · De la început: 0,500 $ în 9"])
+
+    def test_store_totals(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Store(Path(d) / "x.sqlite")
+            self.assertEqual(tuple(s.usage_total()), (0, 0, 0))
+            s.add_usage("g1", 5, llm.Usage(1, 1, 2, 3, 4, 0.5, 1.0))
+            s.add_usage("g2", 2, llm.Usage(1, 1, 2, 3, 4, 0.25, 1.0))
+            self.assertEqual(tuple(s.usage_total()), (2, 7, 0.75))
+            self.assertEqual(s.usage_total("2999-01-01 00:00:00")["digests"], 0)
+
+
+class FakeTelegram:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, text, buttons=None):
+        self.sent.append((text, buttons))
+
+
+class LookbackTest(unittest.TestCase):
+    def test_shows_old_and_new_mail_and_summarizes_only_new(self):
+        from unittest import mock
+        from daily_brief.config import Config
+        old = Mail("Gmail", 1, 10, "", "Ana <a@b.c>", "Vechi", "x")
+        new = Mail("Gmail", 1, 11, "", "Ion <i@b.c>", "Nou", "y")
+
+        class Source:
+            def __init__(self, account): pass
+            def __enter__(self): return self
+            def __exit__(self, *exc): pass
+            def fetch_new(self, validity, last_uid, days, body_chars):
+                assert (validity, last_uid, days) == (None, None, 7)
+                return 1, 11, [old, new]
+
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d) / "x.sqlite")
+            old_id = store.add_item(old, llm.Summary("personal", 3, "Vechi rezumat"))
+            store.set_status(old_id, "kept")
+            store.set_group([old_id], "first")
+            cfg = Config("t", 1, [MailAccount("Gmail", "h", "u", "p")])
+            tg = FakeTelegram()
+            summarize = mock.Mock(return_value=([llm.Summary("personal", 4, "Nou rezumat")],
+                                                llm.Usage(1, 1, 1, 0, 0, 0.01, 2)))
+            with mock.patch.object(digest, "MailSource", Source), mock.patch.object(digest.llm, "summarize", summarize):
+                digest.lookback(cfg, store, tg, 7)
+            self.assertEqual([m.key for m in summarize.call_args[0][0]], [new.key])
+            text, buttons = tg.sent[0]
+            self.assertIn("ultimele 7 zile", text)
+            self.assertIn("Nou rezumat", text)
+            self.assertIn("Vechi rezumat", text)
+            self.assertEqual(len(buttons[0]), 2)  # the kept mail gets its delete button back
+            self.assertIn("📊 1 mail", tg.sent[1][0])
+            self.assertEqual([r["id"] for r in store.group_items("first")], [old_id])
 
 
 class StoreTest(unittest.TestCase):

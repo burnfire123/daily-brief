@@ -22,6 +22,23 @@ CREATE TABLE IF NOT EXISTS items (
     grp TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS digest_items (
+    grp TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    PRIMARY KEY (grp, item_id)
+);
+CREATE TABLE IF NOT EXISTS usage (
+    grp TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    mails INTEGER NOT NULL,
+    calls INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL,
+    cache_write_tokens INTEGER NOT NULL,
+    cost_usd REAL NOT NULL,
+    seconds REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS digests (
     grp TEXT PRIMARY KEY,
     header TEXT NOT NULL,
@@ -39,17 +56,14 @@ class Store:
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(digests)")}
         if "show_low" not in columns:
             self.db.execute("ALTER TABLE digests ADD COLUMN show_low INTEGER NOT NULL DEFAULT 0")
-            self.db.commit()
+        # A mail can be in several digests (/digest N shows old ones again); items.grp held only one.
+        self.db.execute("INSERT OR IGNORE INTO digest_items SELECT grp, id FROM items WHERE grp IS NOT NULL")
+        self.db.commit()
 
     def mailbox_state(self, account: str) -> tuple[int | None, int | None]:
         row = self.db.execute("SELECT uidvalidity, last_uid FROM mailbox_state WHERE account = ?",
                               (account,)).fetchone()
         return (row["uidvalidity"], row["last_uid"]) if row else (None, None)
-
-    def forget_mailbox(self, account: str) -> None:
-        """The next digest of this account looks back first_run_days again."""
-        self.db.execute("DELETE FROM mailbox_state WHERE account = ?", (account,))
-        self.db.commit()
 
     def set_mailbox_state(self, account: str, uidvalidity: int, last_uid: int) -> None:
         self.db.execute(
@@ -59,7 +73,10 @@ class Store:
         self.db.commit()
 
     def known(self, key: str) -> bool:
-        return self.db.execute("SELECT 1 FROM items WHERE key = ?", (key,)).fetchone() is not None
+        return self.item_by_key(key) is not None
+
+    def item_by_key(self, key: str) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM items WHERE key = ?", (key,)).fetchone()
 
     def add_item(self, mail, summary) -> int:
         cur = self.db.execute(
@@ -79,15 +96,36 @@ class Store:
         self.db.commit()
 
     def set_group(self, item_ids: list[int], group: str) -> None:
-        self.db.executemany("UPDATE items SET grp = ? WHERE id = ?", [(group, i) for i in item_ids])
+        self.db.executemany("INSERT OR IGNORE INTO digest_items (grp, item_id) VALUES (?, ?)",
+                            [(group, i) for i in item_ids])
         self.db.commit()
 
     def group_items(self, group: str) -> list[sqlite3.Row]:
-        return self.db.execute("SELECT * FROM items WHERE grp = ? ORDER BY id", (group,)).fetchall()
+        return self.db.execute(
+            "SELECT items.* FROM items JOIN digest_items ON digest_items.item_id = items.id "
+            "WHERE digest_items.grp = ? ORDER BY items.id", (group,)).fetchall()
 
     def add_digest(self, group: str, header: str) -> None:
         self.db.execute("INSERT INTO digests (grp, header) VALUES (?, ?)", (group, header))
         self.db.commit()
+
+    def add_usage(self, group: str, mails: int, u) -> None:
+        self.db.execute(
+            "INSERT INTO usage (grp, mails, calls, input_tokens, output_tokens, cache_read_tokens, "
+            "cache_write_tokens, cost_usd, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (group, mails, u.calls, u.input_tokens, u.output_tokens, u.cache_read_tokens,
+             u.cache_write_tokens, u.cost_usd, u.seconds))
+        self.db.commit()
+
+    def stats(self) -> sqlite3.Row:
+        return self.db.execute("SELECT count(*) AS items, coalesce(sum(status = 'deleted'), 0) AS deleted "
+                               "FROM items").fetchone()
+
+    def usage_total(self, since: str | None = None) -> sqlite3.Row:
+        """Digests, mails and cost since a UTC 'YYYY-MM-DD HH:MM:SS' (all time without one)."""
+        return self.db.execute(
+            "SELECT count(*) AS digests, coalesce(sum(mails), 0) AS mails, coalesce(sum(cost_usd), 0) AS cost_usd "
+            "FROM usage WHERE created_at >= ?", (since or "",)).fetchone()
 
     def digest(self, group: str) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM digests WHERE grp = ?", (group,)).fetchone()

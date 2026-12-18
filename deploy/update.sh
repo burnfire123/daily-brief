@@ -21,6 +21,7 @@ subject=$(git log -1 --format=%s "$new")
 if docker compose version >/dev/null 2>&1; then compose="docker compose"; else compose="docker-compose"; fi
 if $compose up -d --build >data/update.log 2>&1; then
     echo "$new" >data/deployed
+    git log -1 --format='%h · %s (%cd)' --date=format:'%d.%m %H:%M' "$new" >data/version
     rm -f data/failed
     notify "🚀 Versiune nouă: ${subject}"
 else
