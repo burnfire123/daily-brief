@@ -174,7 +174,7 @@ class UsageTest(unittest.TestCase):
             "📊 58 mailuri, 2 apeluri Haiku, 2 min 3 s",
             "Tokeni: 6,4k intrare (6,0k din cache), 1,0k ieșire",
             "Preț API: 0,025 $, inclus în abonament",
-            "Luna asta: 0,100 $ în 3 digesturi · De la început: 0,500 $ în 9"])
+            "Luna asta: 0,100 $ în 3 digesturi · De la început: 0,500 $ în 9 digesturi"])
 
     def test_store_totals(self):
         with tempfile.TemporaryDirectory() as d:

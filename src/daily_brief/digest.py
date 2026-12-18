@@ -118,8 +118,12 @@ def usage_text(mails: int, u: llm.Usage, month, total) -> str:
             f"Tokeni: {_k(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens)} intrare "
             f"({_k(u.cache_read_tokens)} din cache), {_k(u.output_tokens)} ieșire\n"
             f"Preț API: {usd(u.cost_usd)}, inclus în abonament\n"
-            f"Luna asta: {usd(month['cost_usd'])} în {month['digests']} digesturi · "
-            f"De la început: {usd(total['cost_usd'])} în {total['digests']}")
+            f"Luna asta: {usd(month['cost_usd'])} în {_digests(month['digests'])} · "
+            f"De la început: {usd(total['cost_usd'])} în {_digests(total['digests'])}")
+
+
+def _digests(n: int) -> str:
+    return "1 digest" if n == 1 else f"{n} digesturi"
 
 
 def _k(n: int) -> str:

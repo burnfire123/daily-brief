@@ -2,6 +2,10 @@
 
 A personal daily brief on Telegram. It reads new mail from several IMAP accounts, has Claude summarize each mail in a few words, and sends the digest to a Telegram bot as one message: one numbered line per mail, a 🗑 button per number, one button that lists the unimportant mail (spam, ads) on demand, one to delete all of it and one to keep the rest. Pressing a button edits the same message. A scheduled digest with no new mail sends nothing. Delete moves the mail to the account's Trash over IMAP, never deletes it for good.
 
+![A digest made from the 14 test mails in examples/sample-mails.json](docs/digest-preview.png)
+
+The picture is `preview --html` on the test mails, a real Haiku run laid out as Telegram shows it.
+
 Planned next sources: calendars (secret iCal URLs), open work to-dos from Notion, absences from absence.io. Notion is reached through its hosted MCP server with OAuth, since the work workspace allows no integration token: `/notion` in the chat signs in, `daily-brief notion-tools` and `notion-call` try its tools. Its tokens live in `data/notion-oauth.json`; nothing reads Notion in the digest yet.
 
 ## Flow
@@ -70,7 +74,7 @@ In the chat: `/digest`, `/digest 7` (the last 7 days, also mail already shown), 
 PYTHONPATH=src python3 -m daily_brief preview examples/sample-mails.json
 ```
 
-This uses the `claude` login of the current machine and prints the digest as it would appear in Telegram.
+This uses the `claude` login of the current machine and prints the digest as it would appear in Telegram; `--html page.html` also writes it as a page, for a screenshot. The test mails are made up.
 
 ## Tests
 

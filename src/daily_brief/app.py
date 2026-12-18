@@ -7,6 +7,7 @@ import os
 import re
 import time
 from collections import defaultdict
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -271,7 +272,8 @@ def cmd_chat_id(args) -> None:
 def cmd_preview(args) -> None:
     """Summarize mails from a JSON file and print the digest, without IMAP or Telegram."""
     raw = json.load(open(args.mails))
-    mails = [Mail("preview", 0, i, "", m["from"], m["subject"], m["body"][:300]) for i, m in enumerate(raw)]
+    mails = [Mail(m.get("account", "preview"), 0, i, "", m["from"], m["subject"], m["body"][:300])
+             for i, m in enumerate(raw)]
     cfg = llm.LlmConfig(model=args.model)
     t = time.time()
     summaries, usage = llm.summarize(mails, cfg)
@@ -283,8 +285,25 @@ def cmd_preview(args) -> None:
     for row in buttons:
         print("  [" + "] [".join(label for label, _ in row) + "]")
     print(f"({len(mails)} mails, {time.time() - t:.1f} s)")
-    print(digest.usage_text(len(mails), usage, {"cost_usd": usage.cost_usd, "digests": 1},
-                            {"cost_usd": usage.cost_usd, "digests": 1}))
+    one = {"cost_usd": usage.cost_usd, "digests": 1}
+    usage_message = digest.usage_text(len(mails), usage, one, one)
+    print(usage_message)
+    if args.html:
+        Path(args.html).write_text(preview_page(text, buttons, usage_message), encoding="utf-8")
+
+
+def preview_page(text: str, buttons: list, usage_message: str) -> str:
+    """The two messages laid out roughly as Telegram shows them, for a screenshot."""
+    keyboard = "".join('<div class="row">' + "".join(f"<span>{html.escape(label)}</span>" for label, _ in row)
+                       + "</div>" for row in buttons)
+    return f"""<!DOCTYPE html><meta charset="utf-8"><style>
+body{{margin:0;padding:16px;background:#0e1621;font:15px/1.35 system-ui,sans-serif;color:#f5f5f5;width:420px}}
+.msg{{background:#182533;border-radius:12px;padding:8px 12px;white-space:pre-wrap;margin-bottom:6px}}
+.row{{display:flex;gap:4px;margin-bottom:4px}}
+.row span{{flex:1;text-align:center;background:#2b5278;border-radius:8px;padding:7px 4px;font-size:14px}}
+s{{color:#8899a6}} .kb{{margin-bottom:14px}}
+</style><div class="msg">{text}</div><div class="kb">{keyboard}</div>
+<div class="msg">{html.escape(usage_message)}</div>"""
 
 
 def _mtime(path: str) -> float | None:
@@ -387,6 +406,7 @@ def main() -> None:
     v = sub.add_parser("preview", help="summarize a JSON file of mails and print the digest")
     v.add_argument("mails")
     v.add_argument("--model", default="haiku")
+    v.add_argument("--html", help="also write the messages as an HTML page, for a screenshot")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
