@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "daily-brief config",
+  "description": "Secrets stay in .env; the config names the variables that hold them.",
+  "type": "object",
+  "required": ["telegram", "mail"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "telegram": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [{"required": ["token"]}, {"required": ["token_env"]}],
+      "properties": {
+        "token_env": {"type": "string", "description": "Variable with the bot token from @BotFather."},
+        "token": {"type": "string", "description": "The bot token itself; prefer token_env."},
+        "chat_id_env": {"type": "string", "description": "Variable with the only chat the bot answers."},
+        "chat_id": {"type": "integer", "description": "The only chat the bot answers."}
+      }
+    },
+    "digest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "times": {
+          "type": "array",
+          "description": "Times of the scheduled digests; empty means only on /digest.",
+          "items": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
+        },
+        "timezone": {"type": "string", "description": "IANA time zone, e.g. Europe/Berlin."},
+        "first_run_days": {"type": "integer", "minimum": 0, "description": "How far back the first digest of an account looks."},
+        "body_chars": {"type": "integer", "minimum": 0, "maximum": 5000, "description": "Characters of each mail body sent to the model."}
+      }
+    },
+    "llm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {"enum": ["claude-cli"], "description": "claude-cli runs `claude -p` with the subscription token in CLAUDE_CODE_OAUTH_TOKEN."},
+        "model": {"type": "string"},
+        "batch_size": {"type": "integer", "minimum": 1},
+        "timeout_s": {"type": "integer", "minimum": 1}
+      }
+    },
+    "mail": {
+      "type": "array",
+      "description": "One entry per account. The password comes from MAIL_PASSWORD_<NAME> in .env unless password_env says otherwise.",
+      "items": {
+        "type": "object",
+        "required": ["name", "user"],
+        "additionalProperties": false,
+        "anyOf": [{"required": ["provider"]}, {"required": ["host"]}],
+        "properties": {
+          "enabled": {"type": "boolean", "description": "false skips the account, e.g. while its password is missing."},
+          "name": {"type": "string", "pattern": "[A-Za-z0-9]", "description": "Shown in the digest and keys the saved mailbox state, so keep it once set. \"Gmail muncă\" reads MAIL_PASSWORD_GMAIL_MUNCA."},
+          "provider": {"enum": ["gmail", "yahoo", "mailbox.org", "outlook", "icloud"], "description": "Fills in the IMAP host; gmail covers Google Workspace too."},
+          "host": {"type": "string", "description": "IMAP host, for a server without a provider preset."},
+          "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+          "user": {"type": "string"},
+          "password_env": {"type": "string", "description": "Another variable for the password."},
+          "password": {"type": "string", "description": "The password itself; prefer the environment."},
+          "folder": {"type": "string", "description": "Folder to read, INBOX by default."},
+          "trash_folder": {"type": "string", "description": "Only if the server does not mark its trash folder (\\Trash)."}
+        }
+      }
+    },
+    "data_dir": {"type": "string"}
+  }
+}

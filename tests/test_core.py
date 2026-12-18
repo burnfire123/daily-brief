@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime
@@ -186,33 +187,52 @@ class ConfigTest(unittest.TestCase):
         from daily_brief import config
         self.assertEqual(config.password_env_name("Gmail muncă"), "MAIL_PASSWORD_GMAIL_MUNCA")
         self.assertEqual(config.password_env_name("mailbox.org"), "MAIL_PASSWORD_MAILBOX_ORG")
-        toml = """[telegram]
-token = "t"
-chat_id = 1
-[[mail]]
-name = "Gmail muncă"
-provider = "gmail"
-user = "a@b.c"
-[[mail]]
-name = "Other"
-host = "imap.x"
-port = 143
-user = "u"
-password_env = "X_PW"
-"""
+        cfg = {"telegram": {"token": "t", "chat_id": 1}, "mail": [
+            {"name": "Gmail muncă", "provider": "gmail", "user": "a@b.c"},
+            {"name": "Other", "host": "imap.x", "port": 143, "user": "u", "password_env": "X_PW"}]}
+
+        def load(c):
+            path.write_text(json.dumps(c))
+            return config.load(path)
+
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(
                 os.environ, {"MAIL_PASSWORD_GMAIL_MUNCA": "p1", "X_PW": "p2"}):
-            path = Path(d) / "c.toml"
-            path.write_text(toml)
-            a, b = config.load(path).accounts
+            path = Path(d) / "c.json"
+            a, b = load(cfg).accounts
+            off = json.loads(json.dumps(cfg))
+            off["mail"].append({"name": "Yahoo", "provider": "yahoo", "user": "y", "enabled": False})
+            self.assertEqual(len(load(off).accounts), 2)
             self.assertEqual((a.host, a.password), ("imap.gmail.com", "p1"))
             self.assertEqual((b.host, b.port, b.password), ("imap.x", 143, "p2"))
-            path.write_text(toml.replace('name = "Other"', 'name = "Gmail muncă"'))
-            with self.assertRaisesRegex(ValueError, "own name"):
+            bad = json.loads(json.dumps(cfg))
+            bad["mail"][1]["name"] = "Gmail muncă"
+            with self.assertRaisesRegex(config.ConfigError, "own name"):
+                load(bad)
+            bad = json.loads(json.dumps(cfg))
+            bad["mail"][0]["provider"] = "aol"
+            bad["mail"][1]["port"] = "143"
+            bad["mail"][1]["pasword"] = "x"
+            del bad["mail"][1]["host"]
+            bad["digest"] = {"times": ["8:00"]}
+            with self.assertRaises(config.ConfigError) as e:
+                load(bad)
+            for text in ("config.mail[0].provider: must be one of", "config.mail[1].port: must be integer",
+                         "config.mail[1]: unknown key pasword", "config.mail[1]: needs provider or host",
+                         "config.digest.times[0]: '8:00' does not match"):
+                self.assertIn(text, str(e.exception))
+            path.write_text('{"telegram": {,}}')
+            with self.assertRaisesRegex(config.ConfigError, "line 1 column 15"):
                 config.load(path)
-            path.write_text(toml.replace('provider = "gmail"', 'provider = "aol"'))
-            with self.assertRaisesRegex(ValueError, "provider"):
-                config.load(path)
+
+    def test_schema_matches_providers(self):
+        from daily_brief import config
+        schema = config.SCHEMA["properties"]["mail"]["items"]["properties"]["provider"]["enum"]
+        self.assertEqual(sorted(schema), sorted(config.PROVIDERS))
+
+    def test_example_is_valid(self):
+        from daily_brief import config
+        example = json.loads((Path(__file__).parent.parent / "config.example.json").read_text())
+        self.assertEqual(config.validate(example), [])
 
 
 class ScheduleTest(unittest.TestCase):

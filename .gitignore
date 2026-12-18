@@ -1,5 +1,5 @@
 .env
-config.toml
+config.json
 data/
 __pycache__/
 *.egg-info/

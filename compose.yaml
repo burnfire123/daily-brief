@@ -7,5 +7,5 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - ./config.toml:/config/config.toml:ro
+      - ./config.json:/config/config.json:ro
       - ./data:/app/data

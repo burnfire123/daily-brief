@@ -18,4 +18,4 @@ ENV DISABLE_AUTOUPDATER=1 \
 
 COPY --chown=node src /app/src
 
-CMD ["python3", "-m", "daily_brief", "run", "--config", "/config/config.toml"]
+CMD ["python3", "-m", "daily_brief", "run", "--config", "/config/config.json"]

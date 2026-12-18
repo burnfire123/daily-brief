@@ -1,6 +1,6 @@
+import json
 import os
 import re
-import tomllib
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +38,8 @@ class Config:
     data_dir: Path = Path("data")
 
 
+SCHEMA = json.loads((Path(__file__).parent / "config.schema.json").read_text())
+
 # IMAP hosts for `provider`, so an account needs only name, provider and user.
 PROVIDERS = {
     "gmail": "imap.gmail.com",  # also Google Workspace
@@ -58,7 +60,7 @@ def _mail_account(a: dict) -> MailAccount:
     name = a["name"]
     host = a.get("host") or PROVIDERS.get(a.get("provider", ""))
     if not host:
-        raise ValueError(f"mail account {name}: set host, or provider to one of {', '.join(PROVIDERS)}")
+        raise ConfigError(f"mail account {name}: set host, or provider to one of {', '.join(PROVIDERS)}")
     if "password_env" not in a and "password" not in a:
         a = {**a, "password_env": password_env_name(name)}
     return MailAccount(
@@ -77,22 +79,63 @@ def _secret(table: dict, key: str) -> str:
     if env_name:
         value = os.environ.get(env_name)
         if not value:
-            raise ValueError(f"environment variable {env_name} is not set")
+            raise ConfigError(f"environment variable {env_name} is not set")
         return value
     if key in table:
         return str(table[key])
-    raise ValueError(f"missing {key} or {key}_env")
+    raise ConfigError(f"missing {key} or {key}_env")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def validate(value, schema: dict = SCHEMA, where: str = "config") -> list[str]:
+    """Check against config.schema.json, using only the keywords that file uses."""
+    types = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool}
+    t = schema.get("type")
+    if t and (not isinstance(value, types[t]) or (t == "integer" and isinstance(value, bool))):
+        return [f"{where}: must be {t}"]
+    if "enum" in schema and value not in schema["enum"]:
+        return [f"{where}: must be one of {', '.join(map(str, schema['enum']))}"]
+    errors = []
+    if isinstance(value, str) and "pattern" in schema and not re.search(schema["pattern"], value):
+        errors.append(f"{where}: {value!r} does not match {schema['pattern']}")
+    if isinstance(value, int):
+        if value < schema.get("minimum", value) or value > schema.get("maximum", value):
+            errors.append(f"{where}: {value} is out of range")
+    if isinstance(value, dict):
+        for key in schema.get("required", []):
+            if key not in value:
+                errors.append(f"{where}: {key} is missing")
+        if "anyOf" in schema and not any(all(k in value for k in alt["required"]) for alt in schema["anyOf"]):
+            errors.append(f"{where}: needs " + " or ".join(alt["required"][0] for alt in schema["anyOf"]))
+        props = schema.get("properties", {})
+        for key, item in value.items():
+            if key in props:
+                errors += validate(item, props[key], f"{where}.{key}")
+            elif schema.get("additionalProperties") is False:
+                errors.append(f"{where}: unknown key {key}")
+    if isinstance(value, list) and "items" in schema:
+        for i, item in enumerate(value):
+            errors += validate(item, schema["items"], f"{where}[{i}]")
+    return errors
 
 
 def load(path: str | Path) -> Config:
-    with open(path, "rb") as f:
-        raw = tomllib.load(f)
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"{path}: not valid JSON, line {e.lineno} column {e.colno}: {e.msg}") from None
+    errors = validate(raw)
+    if errors:
+        raise ConfigError(f"{path}:\n  " + "\n  ".join(errors))
 
     tg = raw.get("telegram", {})
-    accounts = [_mail_account(a) for a in raw.get("mail", [])]
+    accounts = [_mail_account(a) for a in raw.get("mail", []) if a.get("enabled", True)]
     names = [a.name for a in accounts]
     if len(set(names)) != len(names):
-        raise ValueError("every mail account needs its own name: it keys the saved mailbox state")
+        raise ConfigError("every mail account needs its own name: it keys the saved mailbox state")
     llm = LlmConfig(**raw.get("llm", {}))
     digest = raw.get("digest", {})
     return Config(

@@ -169,9 +169,11 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="daily-brief")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run the Telegram bot and the scheduled digests")
-    r.add_argument("--config", default="config.toml")
+    r.add_argument("--config", default="config.json")
     d = sub.add_parser("digest", help="send one digest now and exit")
-    d.add_argument("--config", default="config.toml")
+    d.add_argument("--config", default="config.json")
+    k = sub.add_parser("check", help="validate the config and the environment, without connecting anywhere")
+    k.add_argument("--config", default="config.json")
     c = sub.add_parser("chat-id", help="show chat ids that wrote to the bot")
     c.add_argument("token")
     v = sub.add_parser("preview", help="summarize a JSON file of mails and print the digest")
@@ -184,6 +186,14 @@ def main() -> None:
         cmd_chat_id(args)
     elif args.cmd == "preview":
         cmd_preview(args)
+    elif args.cmd == "check":
+        try:
+            cfg = config_mod.load(args.config)
+        except config_mod.ConfigError as e:
+            raise SystemExit(f"config error: {e}")
+        for a in cfg.accounts:
+            print(f"{a.name}: {a.user} on {a.host}:{a.port}, folder {a.folder}")
+        print("OK")
     else:
         bot = Bot(config_mod.load(args.config))
         if args.cmd == "digest":

@@ -25,8 +25,8 @@ If summarizing fails, the mailbox state is not advanced, so the same mail is pic
    ```sh
    claude setup-token
    ```
-4. Copy `config.example.toml` to `config.toml` and `.env.example` to `.env`, fill both in, then `chmod 600 .env` and `mkdir data` (so the folder belongs to you, not to root).
-   Every `[[mail]]` block in `config.toml` is one account, so a second Gmail is one more block. `provider` fills in the IMAP host, and the password is read from `MAIL_PASSWORD_<NAME>` in `.env` (the name in capitals, anything but letters and digits as `_`: `Gmail muncă` reads `MAIL_PASSWORD_GMAIL_MUNCA`). Restart the bot after changing either file. Names must stay the same afterwards, because they key the saved mailbox state.
+4. Copy `config.example.json` to `config.json` and `.env.example` to `.env`, fill both in, then `chmod 600 .env` and `mkdir data` (so the folder belongs to you, not to root).
+   Every entry in `mail` is one account, so a second Gmail is one more line. `provider` fills in the IMAP host, and the password is read from `MAIL_PASSWORD_<NAME>` in `.env` (the name in capitals, anything but letters and digits as `_`: `Gmail muncă` reads `MAIL_PASSWORD_GMAIL_MUNCA`). `config.schema.json` describes every key; editors that read `$schema` (VS Code, JetBrains) check the file as you type. Before restarting, check it with `docker compose run --rm daily-brief python3 -m daily_brief check --config /config/config.json`, which reports each error with its path, for example `config.mail[1].provider: must be one of ...`, and needs no network. `"enabled": false` skips an account, for example while its password is missing. Restart the bot after changing either file. Names must stay the same afterwards, because they key the saved mailbox state.
 5. Start it:
    ```sh
    docker compose up -d --build
