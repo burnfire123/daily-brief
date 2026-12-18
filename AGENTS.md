@@ -42,5 +42,6 @@ Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests
 - `src/daily_brief/llm.py`: the `claude -p` call, system prompt and output schema.
 - `src/daily_brief/store.py`: SQLite in `data/` (mailbox positions, items, digests and which items each shows, usage).
 - `src/daily_brief/config.py` + `config.schema.json`: loading and validation.
+- `src/daily_brief/sources/notion.py`: OAuth sign-in and a minimal MCP client for Notion's hosted MCP server (tokens in `data/notion-oauth.json`, runtime state like the database, not config).
 - `deploy/update.sh`: the server side of CD.
 - Planned sources (not started): calendars, open work to-dos from Notion, absences from absence.io; each would go into `src/daily_brief/sources/`.

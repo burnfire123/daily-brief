@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from . import config as config_mod
 from . import digest, llm
 from .sources.mail import Mail, MailSource
+from .sources.notion import NotionAuth, NotionMcp
 from .store import Store
 from .telegram import Telegram
 
@@ -25,6 +26,7 @@ COMMANDS = [
     {"command": "digest", "description": "Mailurile noi; cu un număr, ultimele N zile"},
     {"command": "ore", "description": "Orele digestului automat"},
     {"command": "monitor", "description": "Versiune, conturi, consum"},
+    {"command": "notion", "description": "Conectează Notion"},
     {"command": "help", "description": "Comenzi și butoane"},
 ]
 
@@ -52,6 +54,7 @@ class Bot:
         self.tg = Telegram(cfg.telegram_token, cfg.telegram_chat_id)
         self.accounts = {a.name: a for a in cfg.accounts}
         self.started = datetime.now(ZoneInfo(cfg.timezone))
+        self.notion = NotionAuth(cfg.data_dir / "notion-oauth.json")
 
     def digest(self, manual: bool = False) -> None:
         digest.run(self.cfg, self.store, self.tg, manual)
@@ -129,6 +132,8 @@ class Bot:
                 self.tg.send(f"Scrie /digest sau /digest 7, cu un număr de zile între 1 și {MAX_LOOKBACK_DAYS}.")
         elif command == "/ore":
             self.tg.send(self.change_times(rest.split()))
+        elif command == "/notion":
+            self.tg.send(self.notion_login(rest.strip()))
         elif command == "/monitor":
             self.tg.send(self.monitor_text())
         elif command in ("/help", "/start"):
@@ -149,6 +154,23 @@ class Bot:
         return (f"✅ Ore noi: {', '.join(times)}." if times else "✅ Digestul automat e oprit.") + \
             " Se aplică în cel mult un minut."
 
+    def notion_login(self, redirected_url: str) -> str:
+        if redirected_url:
+            self.notion.finish(redirected_url)
+            with NotionMcp(self.notion) as mcp:
+                count = len(mcp.tools())
+            return f"✅ Conectat la Notion ({count} unelte disponibile)."
+        if self.notion.signed_in and not redirected_url:
+            return "Notion e conectat. Ca să te conectezi din nou, deschide linkul de mai jos.\n\n" + \
+                self._notion_link()
+        return self._notion_link()
+
+    def _notion_link(self) -> str:
+        url = html.escape(self.notion.start())
+        return ("1. Deschide <a href=\"" + url + "\">linkul ăsta</a> și dă acces la workspace.\n"
+                "2. La final browserul arată o pagină de eroare (localhost). E normal.\n"
+                "3. Copiază adresa paginii aceleia și trimite-o aici: /notion &lt;adresa&gt;")
+
     def help_text(self) -> str:
         times = " și ".join(self.cfg.digest_times)
         return "\n".join([
@@ -157,6 +179,7 @@ class Bot:
             f"/digest 7: toate mailurile din ultimele 7 zile, și cele deja arătate (cel mult {MAX_LOOKBACK_DAYS})",
             "/ore 07:30 19:00: schimbă orele digestului automat (/ore off îl oprește)",
             "/monitor: versiune, conturi, consum",
+            "/notion: conectează contul Notion",
             "/help: mesajul ăsta",
             "",
             "<b>Butoane</b>",
@@ -353,6 +376,10 @@ def main() -> None:
     a = command("accounts", "log in to every account and count its recent mail")
     a.add_argument("--days", type=int, default=1)
     command("monitor", "print what /monitor shows in the chat")
+    command("notion-tools", "list the tools of the Notion MCP server (after /notion)")
+    nc = command("notion-call", "call one Notion MCP tool and print its answer")
+    nc.add_argument("tool")
+    nc.add_argument("arguments", help="JSON object")
     n = command("notify", "send one message to the chat and exit")
     n.add_argument("text")
     c = sub.add_parser("chat-id", help="show chat ids that wrote to the bot")
@@ -382,6 +409,13 @@ def main() -> None:
         cmd_digest(cfg, args.days, args.account)
     elif args.cmd == "monitor":
         print(re.sub(r"</?[a-z]+>", "", html.unescape(Bot(cfg).monitor_text())))
+    elif args.cmd in ("notion-tools", "notion-call"):
+        with NotionMcp(NotionAuth(cfg.data_dir / "notion-oauth.json")) as mcp:
+            if args.cmd == "notion-call":
+                print(mcp.call(args.tool, json.loads(args.arguments)))
+            else:
+                for t in mcp.tools():
+                    print(f"{t['name']}: {t.get('description', '').splitlines()[0][:150]}")
     elif args.cmd == "accounts":
         cmd_accounts(cfg, args.days)
 

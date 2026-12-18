@@ -230,6 +230,21 @@ class LookbackTest(unittest.TestCase):
             self.assertEqual([r["id"] for r in store.group_items("first")], [old_id])
 
 
+class NotionAuthTest(unittest.TestCase):
+    def test_finish_needs_the_last_link(self):
+        from daily_brief.sources.notion import NotionAuth, NotionError
+        with tempfile.TemporaryDirectory() as d:
+            auth = NotionAuth(Path(d) / "n.json")
+            (Path(d) / "n.json").write_text(json.dumps({"client_id": "c", "verifier": "v", "state": "s1"}))
+            with self.assertRaisesRegex(NotionError, "last sign-in link"):
+                auth.finish("http://localhost:8976/notion-callback?code=x&state=other")
+            with self.assertRaisesRegex(NotionError, "access_denied"):
+                auth.finish("http://localhost:8976/notion-callback?error=access_denied&state=s1")
+            self.assertFalse(auth.signed_in)
+            with self.assertRaisesRegex(NotionError, "not signed in"):
+                auth.access_token()
+
+
 class StoreTest(unittest.TestCase):
     def test_state_and_groups(self):
         with tempfile.TemporaryDirectory() as d:
