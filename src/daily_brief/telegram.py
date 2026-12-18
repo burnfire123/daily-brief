@@ -14,13 +14,13 @@ class Telegram:
         self.token = token
         self.chat_id = chat_id
 
-    def call(self, method: str, timeout: int = 30, **params):
+    def call(self, method: str, http_timeout: int = 30, **params):
         req = urllib.request.Request(
             API.format(token=self.token, method=method),
             data=json.dumps(params).encode(),
             headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=http_timeout) as r:
                 body = json.load(r)
         except urllib.error.HTTPError as e:
             body = json.load(e)
@@ -48,7 +48,7 @@ class Telegram:
         params = {"timeout": timeout, "allowed_updates": ["message", "callback_query"]}
         if offset is not None:
             params["offset"] = offset
-        return self.call("getUpdates", timeout=timeout + 10, **params)
+        return self.call("getUpdates", http_timeout=timeout + 10, **params)
 
 
 def _keyboard(buttons: list[list[tuple[str, str]]]) -> dict:

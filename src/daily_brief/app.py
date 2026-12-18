@@ -1,4 +1,5 @@
 import argparse
+import html
 import json
 import logging
 import time
@@ -121,7 +122,7 @@ class Bot:
         while True:
             now = datetime.now(tz)
             if due and now >= due:
-                self.digest()
+                self.safely(self.digest, "scheduled digest")
                 due = next_run(self.cfg.digest_times, tz, datetime.now(tz))
                 log.info("next scheduled digest: %s", due)
                 continue
@@ -134,13 +135,20 @@ class Bot:
                 continue
             for u in updates:
                 offset = u["update_id"] + 1
-                try:
-                    if "callback_query" in u:
-                        self.on_callback(u["callback_query"])
-                    elif "message" in u:
-                        self.on_message(u["message"])
-                except Exception:
-                    log.exception("handling update %s failed", u["update_id"])
+                if "callback_query" in u:
+                    self.safely(lambda: self.on_callback(u["callback_query"]), f"update {u['update_id']}")
+                elif "message" in u:
+                    self.safely(lambda: self.on_message(u["message"]), f"update {u['update_id']}")
+
+    def safely(self, action, what: str) -> None:
+        try:
+            action()
+        except Exception as e:
+            log.exception("%s failed", what)
+            try:
+                self.tg.send(f"⚠️ Eroare: {html.escape(type(e).__name__)}: {html.escape(str(e))[:300]}")
+            except Exception:
+                log.exception("could not report the error")
 
 
 def cmd_chat_id(args) -> None:
