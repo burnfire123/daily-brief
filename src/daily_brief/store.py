@@ -1,0 +1,72 @@
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS mailbox_state (
+    account TEXT PRIMARY KEY,
+    uidvalidity INTEGER NOT NULL,
+    last_uid INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+    id INTEGER PRIMARY KEY,
+    key TEXT UNIQUE NOT NULL,
+    account TEXT NOT NULL,
+    uidvalidity INTEGER NOT NULL,
+    uid INTEGER NOT NULL,
+    sender TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    category TEXT,
+    importance INTEGER,
+    summary TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    grp TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+
+class Store:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+
+    def mailbox_state(self, account: str) -> tuple[int | None, int | None]:
+        row = self.db.execute("SELECT uidvalidity, last_uid FROM mailbox_state WHERE account = ?",
+                              (account,)).fetchone()
+        return (row["uidvalidity"], row["last_uid"]) if row else (None, None)
+
+    def set_mailbox_state(self, account: str, uidvalidity: int, last_uid: int) -> None:
+        self.db.execute(
+            "INSERT INTO mailbox_state (account, uidvalidity, last_uid) VALUES (?, ?, ?) "
+            "ON CONFLICT(account) DO UPDATE SET uidvalidity = excluded.uidvalidity, last_uid = excluded.last_uid",
+            (account, uidvalidity, last_uid))
+        self.db.commit()
+
+    def known(self, key: str) -> bool:
+        return self.db.execute("SELECT 1 FROM items WHERE key = ?", (key,)).fetchone() is not None
+
+    def add_item(self, mail, summary) -> int:
+        cur = self.db.execute(
+            "INSERT INTO items (key, account, uidvalidity, uid, sender, subject, category, importance, summary) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (mail.key, mail.account, mail.uidvalidity, mail.uid, mail.sender, mail.subject,
+             summary.category if summary else None, summary.importance if summary else None,
+             summary.text if summary else None))
+        self.db.commit()
+        return cur.lastrowid
+
+    def item(self, item_id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+
+    def set_status(self, item_id: int, status: str) -> None:
+        self.db.execute("UPDATE items SET status = ? WHERE id = ?", (status, item_id))
+        self.db.commit()
+
+    def set_group(self, item_ids: list[int], group: str) -> None:
+        self.db.executemany("UPDATE items SET grp = ? WHERE id = ?", [(group, i) for i in item_ids])
+        self.db.commit()
+
+    def group_items(self, group: str) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM items WHERE grp = ? ORDER BY id", (group,)).fetchall()

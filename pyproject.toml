@@ -1,0 +1,16 @@
+[project]
+name = "daily-brief"
+version = "0.1.0"
+description = "Personal daily brief: new mail summarized by Claude, sent to Telegram with delete buttons"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+daily-brief = "daily_brief.app:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
