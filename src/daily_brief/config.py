@@ -31,7 +31,7 @@ class Config:
     llm: LlmConfig = field(default_factory=LlmConfig)
     digest_times: list[str] = field(default_factory=list)
     timezone: str = "Europe/Berlin"
-    first_run_days: int = 1
+    first_run_days: int = 3
     body_chars: int = 300
     data_dir: Path = Path("data")
 
@@ -74,7 +74,7 @@ def load(path: str | Path) -> Config:
         llm=llm,
         digest_times=list(digest.get("times", [])),
         timezone=digest.get("timezone", "Europe/Berlin"),
-        first_run_days=int(digest.get("first_run_days", 1)),
+        first_run_days=int(digest.get("first_run_days", 3)),
         body_chars=int(digest.get("body_chars", 300)),
         data_dir=Path(raw.get("data_dir", "data")),
     )

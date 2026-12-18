@@ -7,7 +7,7 @@ chat_id_env = "TELEGRAM_CHAT_ID"
 [digest]
 times = ["08:00", "18:00"]   # empty list = only on /digest
 timezone = "Europe/Berlin"
-first_run_days = 1           # how far back the very first digest looks
+first_run_days = 3           # how far back the very first digest looks (also for a new account)
 body_chars = 300             # characters of each mail body sent to the model
 
 [llm]
