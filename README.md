@@ -50,3 +50,16 @@ This uses the `claude` login of the current machine and prints the digest as it 
 ```sh
 PYTHONPATH=src python3 -m unittest discover -s tests
 ```
+
+## CI/CD
+
+`.github/workflows/ci.yml` runs the tests (on Python 3.11, as in the image) and builds the image on every pull request and push. On `main`, once both pass, it moves the `release` branch to that commit.
+
+The server pulls; GitHub never connects to it. There, the app folder is a clone of this repository with a read-only deploy key, and cron runs `deploy/update.sh` every 5 minutes. When `release` has moved, the script checks it out, rebuilds and restarts the container, and reports the result in the chat. If the build fails, the old container keeps running and the same commit is not tried again; the next fix pushed to `main` is. `config.json` and `data/` are not in git, so the update leaves them alone.
+
+```sh
+# on the server, once
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/daily_brief_deploy     # add the .pub as a read-only deploy key
+git clone -c core.sshCommand='ssh -i ~/.ssh/daily_brief_deploy' -b release git@github.com:burnfire123/daily-brief.git
+(crontab -l; echo '*/5 * * * * ~/daily-brief/deploy/update.sh') | crontab -
+```

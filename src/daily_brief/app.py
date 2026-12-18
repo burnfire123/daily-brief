@@ -216,6 +216,9 @@ def main() -> None:
     d.add_argument("--config", default="config.json")
     c = sub.add_parser("chat-id", help="show chat ids that wrote to the bot")
     c.add_argument("token")
+    n = sub.add_parser("notify", help="send one message to the chat and exit")
+    n.add_argument("text")
+    n.add_argument("--config", default="config.json")
     v = sub.add_parser("preview", help="summarize a JSON file of mails and print the digest")
     v.add_argument("mails")
     v.add_argument("--model", default="haiku")
@@ -226,6 +229,9 @@ def main() -> None:
         cmd_chat_id(args)
     elif args.cmd == "preview":
         cmd_preview(args)
+    elif args.cmd == "notify":
+        cfg = config_mod.load(args.config)
+        Telegram(cfg.telegram_token, cfg.telegram_chat_id).send(html.escape(args.text))
     elif args.cmd == "digest":
         try:
             Bot(config_mod.load(args.config)).digest(manual=True)

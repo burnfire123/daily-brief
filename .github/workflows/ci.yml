@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11" # the Python in the image
+      - run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t daily-brief .
+      - run: docker run --rm daily-brief sh -c 'claude --version && python3 -c "import daily_brief.app"'
+
+  # The server deploys the release branch on its own (deploy/update.sh), so main reaches it
+  # only after the tests and the image build pass. No access to the server is needed here.
+  release:
+    if: github.event_name == 'push'
+    needs: [test, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move release to this commit
+        run: |
+          git fetch origin release || true
+          if git rev-parse -q --verify origin/release >/dev/null && git merge-base --is-ancestor HEAD origin/release; then
+            echo "release already has this commit or a newer one"
+          else
+            git push origin HEAD:refs/heads/release
+          fi
