@@ -158,7 +158,7 @@ def cmd_preview(args) -> None:
     cfg = llm.LlmConfig(model=args.model)
     t = time.time()
     summaries = llm.summarize(mails, cfg)
-    rows = [{"id": i, "sender": m.sender, "subject": m.subject, "status": "pending",
+    rows = [{"id": i, "account": m.account, "sender": m.sender, "subject": m.subject, "status": "pending",
              "summary": s.text if s else None, "importance": s.importance if s else None,
              "category": s.category if s else None} for i, (m, s) in enumerate(zip(mails, summaries))]
     text, buttons = digest.render("preview", f"📬 <b>{datetime.now():%d.%m %H:%M}</b>", rows)
@@ -175,11 +175,17 @@ def _mtime(path: str) -> float | None:
         return None
 
 
-def _report_config_error(path: str, error: Exception) -> None:
-    """Tell the chat, if the broken file still names one."""
+def _report_config_error(path: str, error: Exception, last_good: config_mod.Config | None) -> None:
+    """Tell the chat named in the broken file or, if it cannot be read, in the last good one."""
     try:
-        tg = json.loads(open(path, encoding="utf-8").read())["telegram"]
-        Telegram(tg["token"], int(tg["chat_id"])).send(
+        try:
+            tg = json.loads(open(path, encoding="utf-8").read())["telegram"]
+            token, chat_id = tg["token"], int(tg["chat_id"])
+        except Exception:
+            if last_good is None:
+                raise
+            token, chat_id = last_good.telegram_token, last_good.telegram_chat_id
+        Telegram(token, chat_id).send(
             f"⚠️ Config greșit, botul așteaptă să-l repari:\n<pre>{html.escape(str(error))[:3000]}</pre>")
     except Exception:
         log.warning("could not report the config error on Telegram")
@@ -187,7 +193,7 @@ def _report_config_error(path: str, error: Exception) -> None:
 
 def serve(path: str) -> None:
     """Run the bot, and start it again with the new config whenever the file changes."""
-    offset, last_error = None, None
+    offset, last_error, last_good = None, None, None
     while True:
         stamp = _mtime(path)
         try:
@@ -195,11 +201,12 @@ def serve(path: str) -> None:
         except config_mod.ConfigError as e:
             log.error("config error: %s", e)
             if str(e) != last_error:
-                _report_config_error(path, e)
+                _report_config_error(path, e, last_good)
             last_error = str(e)
             while _mtime(path) == stamp:
                 time.sleep(5)
             continue
+        last_good = cfg
         bot = Bot(cfg)
         if last_error:
             bot.safely(lambda: bot.tg.send("✅ Config reparat, botul merge din nou."), "config notice")

@@ -108,8 +108,8 @@ class LlmParseTest(unittest.TestCase):
         self.assertIn('<mail id="1">\nDe la: Z', prompt)
 
 
-def row(i, importance, category, summary, status="pending"):
-    return {"id": i, "sender": '"Lidl" <n@lidl.ro>', "subject": "Oferte <b>", "status": status,
+def row(i, importance, category, summary, status="pending", account="Gmail"):
+    return {"id": i, "account": account, "sender": '"Lidl" <n@lidl.ro>', "subject": "Oferte <b>", "status": status,
             "summary": summary, "importance": importance, "category": category}
 
 
@@ -140,6 +140,17 @@ class RenderTest(unittest.TestCase):
         text, buttons = digest.render("g1", "H", rows, show_low=True)
         self.assertEqual(text.split("\n")[2:], ["· <b>Lidl</b>: Câștigi un iPhone", "<s>· <b>Lidl</b>: r</s>"])
         self.assertEqual(buttons[0][0], ("🙈 Ascunde", "sl:g1"))
+
+    def test_accounts_get_titles_only_when_mixed(self):
+        rows = [row(1, 3, "personal", "a", account="Gmail"), row(2, 5, "facturi", "b", account="Muncă"),
+                row(3, 2, "personal", "c", account="Muncă"), row(4, 4, "personal", "d", account="Gmail"),
+                row(5, 1, "reclama", "e", account="Gmail")]
+        lines = digest.render("g", "H", rows, show_low=True)[0].split("\n")
+        self.assertEqual(lines, ["H", "📥 <i>Muncă</i>", "1. ❗<b>Lidl</b>: b", "2. <b>Lidl</b>: c",
+                                 "📥 <i>Gmail</i>", "3. <b>Lidl</b>: d", "4. <b>Lidl</b>: a",
+                                 "+1 neimportante: 1 reclamă", "📥 <i>Gmail</i>", "· <b>Lidl</b>: e"])
+        single = digest.render("g", "H", [r for r in rows if r["account"] == "Gmail"])[0]
+        self.assertNotIn("📥", single)
 
     def test_drop_name(self):
         self.assertEqual(digest.drop_name("Mama întreabă: vii?", "Mama"), "Întreabă: vii?")

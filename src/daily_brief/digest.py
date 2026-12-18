@@ -68,15 +68,18 @@ def run(cfg: Config, store: Store, tg: Telegram, manual: bool = False) -> None:
 
 def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, list]:
     """The digest as one Telegram message, rebuilt from the store after every button press."""
-    important = sorted((r for r in rows if _importance(r) > LOW_IMPORTANCE),
-                       key=lambda r: (-_importance(r), r["id"]))
-    low = [r for r in rows if _importance(r) <= LOW_IMPORTANCE]
+    important = _by_account([r for r in rows if _importance(r) > LOW_IMPORTANCE])
+    low = _by_account([r for r in rows if _importance(r) <= LOW_IMPORTANCE])
+    # With mail from more than one account, each account's mails sit under its name.
+    titled = len({r["account"] for r in rows}) > 1
 
     lines = [header]
     if not rows:
         lines.append("Niciun mail nou.")
     item_buttons = []
     for n, r in enumerate(important, 1):
+        if titled and (n == 1 or important[n - 2]["account"] != r["account"]):
+            lines.append(_account_title(r))
         mark = "❗" if _importance(r) >= 5 else ""
         line = f"{n}. {mark}{_line(r)}"
         if r["status"] == "deleted":
@@ -93,7 +96,9 @@ def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, 
                            + ", ".join(f"{c} {k}" for k, c in counts.most_common()))
         lines.append(f"<s>{line}</s>" if all(r["status"] == "deleted" for r in low) else line)
         if show_low:
-            for r in low:
+            for i, r in enumerate(low):
+                if titled and (i == 0 or low[i - 1]["account"] != r["account"]):
+                    lines.append(_account_title(r))
                 line = f"· {_line(r)}"
                 lines.append(f"<s>{line}</s>" if r["status"] == "deleted" else line)
         low_row = [("🙈 Ascunde" if show_low else "👀 Arată-le", f"sl:{group}")]
@@ -108,6 +113,19 @@ def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, 
     if len(text) > 4000:
         text = text[:3990] + "\n…"
     return text, buttons
+
+
+def _by_account(rows) -> list:
+    """Most important first, keeping each account's mails together; the account with the most
+    important mail comes first."""
+    top = {}
+    for r in rows:
+        top[r["account"]] = min(top.get(r["account"], (0, 0)), (-_importance(r), r["id"]))
+    return sorted(rows, key=lambda r: (top[r["account"]], -_importance(r), r["id"]))
+
+
+def _account_title(r) -> str:
+    return f"📥 <i>{html.escape(r['account'])}</i>"
 
 
 def _line(r) -> str:
