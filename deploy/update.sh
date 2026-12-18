@@ -8,7 +8,7 @@ exec 9>data/.update.lock
 flock -n 9 || exit 0
 
 notify() {
-    PYTHONPATH=src python3 -m daily_brief notify --config config.json "$1" || true
+    PYTHONPATH=src python3 -m daily_brief notify --config config/config.json "$1" || true
 }
 
 git fetch -q origin release

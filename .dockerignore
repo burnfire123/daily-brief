@@ -1,5 +1,6 @@
 .git
 .github
-config.json
+
 data
 tests
+config/config.json

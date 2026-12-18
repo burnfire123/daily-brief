@@ -1,4 +1,6 @@
+import dataclasses
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime
@@ -314,6 +316,32 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "cannot read"):
             config.load(self.path.with_name("missing.json"))
 
+    def test_set_digest_times_keeps_the_rest_of_the_text(self):
+        from daily_brief import config
+        text = '{\n  "telegram": {"token": "1:x", "chat_id": 1},\n  "digest": {"times": ["08:00"]},\n' \
+               '  "mail": [{"name": "A", "provider": "gmail", "user": "u", "password": "p"}]\n}\n'
+        self.path.write_text(text)
+        os.chmod(self.path, 0o600)
+        config.set_digest_times(self.path, ["07:30", "19:00"])
+        self.assertEqual(self.path.read_text(), text.replace('["08:00"]', '["07:30", "19:00"]'))
+        self.assertEqual(config.load(self.path).digest_times, ["07:30", "19:00"])
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        with self.assertRaises(config.ConfigError):
+            config.set_digest_times(self.path, ["25:00"])
+        self.assertEqual(config.load(self.path).digest_times, ["07:30", "19:00"])
+
+    def test_ore_command(self):
+        from daily_brief import app, config
+        self.path.write_text(json.dumps({"telegram": {"token": "1:x", "chat_id": 1}, "mail": []}))
+        cfg = dataclasses.replace(config.load(self.path), data_dir=Path(self.dir.name))
+        bot = app.Bot(cfg)
+        self.assertIn("doar la /digest", bot.change_times([]))
+        self.assertIn("✅ Ore noi: 07:05, 19:00", bot.change_times(["19:00", "7.05", "07:05"]))
+        self.assertEqual(config.load(self.path).digest_times, ["07:05", "19:00"])
+        self.assertIn("se scriu", bot.change_times(["7"]))
+        self.assertIn("oprit", bot.change_times(["off"]))
+        self.assertEqual(config.load(self.path).digest_times, [])
+
     def test_schema_matches_providers(self):
         from daily_brief import config
         schema = config.SCHEMA["properties"]["mail"]["items"]["properties"]["provider"]["enum"]
@@ -321,7 +349,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_example_is_valid(self):
         from daily_brief import config
-        example = json.loads((Path(__file__).parent.parent / "config.example.json").read_text())
+        example = json.loads((Path(__file__).parent.parent / "config" / "config.example.json").read_text())
         self.assertEqual(config.validate(example), [])
 
 

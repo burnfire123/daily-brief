@@ -1,5 +1,5 @@
 {
-  "$schema": "./src/daily_brief/config.schema.json",
+  "$schema": "../src/daily_brief/config.schema.json",
   "telegram": {"token": "123456789:bot-token-from-botfather", "chat_id": 123456789},
   "digest": {"times": ["08:00", "18:00"], "timezone": "Europe/Berlin", "first_run_days": 3, "body_chars": 300},
   "llm": {"provider": "claude-cli", "model": "haiku", "oauth_token": "sk-ant-oat01-from-claude-setup-token"},

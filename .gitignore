@@ -1,5 +1,6 @@
-config.json
+.env
+config/config.json
+config/*.tmp
 data/
 __pycache__/
 *.egg-info/
-.env

@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +37,7 @@ class Config:
     first_run_days: int = 3
     body_chars: int = 300
     data_dir: Path = Path("data")
+    path: Path | None = None  # the file it was loaded from
 
 
 SCHEMA = json.loads((Path(__file__).parent / "config.schema.json").read_text())
@@ -130,4 +132,25 @@ def load(path: str | Path) -> Config:
         first_run_days=digest.get("first_run_days", 3),
         body_chars=digest.get("body_chars", 300),
         data_dir=Path(raw.get("data_dir", "data")),
+        path=Path(path),
     )
+
+
+def set_digest_times(path: str | Path, times: list[str]) -> None:
+    """Write new digest times into the config file, leaving the rest of its text as it is.
+    The bot notices the change and loads the file again."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    raw = json.loads(text)
+    raw.setdefault("digest", {})["times"] = times
+    errors = validate(raw)
+    if errors:
+        raise ConfigError("\n".join(errors))
+    new = re.sub(r'("times"\s*:\s*)\[[^\]]*\]', lambda m: m.group(1) + json.dumps(times), text, count=1)
+    if json.loads(new) != raw:
+        new = json.dumps(raw, ensure_ascii=False, indent=2) + "\n"
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(new)
+    os.replace(tmp, path)

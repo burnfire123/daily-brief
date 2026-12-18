@@ -13,7 +13,7 @@ A personal digest bot: it reads new mail from several IMAP accounts, has Claude 
 
 Container commands (`daily-brief --help`): `accounts [--days N]` logs in to every account and counts its recent mail; `digest [--days N] [--account NAME]` sends a digest now, with `--days` every mail of the last N days, also those already shown; `monitor` prints what `/monitor` shows; `notify TEXT` writes to the chat.
 
-Chat commands: `/digest`, `/digest N` (the same look-back), `/monitor` (version, account logins, model consumption, database size), `/help`. They are registered as the bot's menu with `setMyCommands` at startup; a new command goes into `COMMANDS`, `on_message` and `help_text` in `app.py`.
+Chat commands: `/digest`, `/digest N` (the same look-back), `/ore HH:MM ...` or `/ore off` (writes `digest.times`), `/monitor` (version, account logins, model consumption, database size), `/help`. They are registered as the bot's menu with `setMyCommands` at startup; a new command goes into `COMMANDS`, `on_message` and `help_text` in `app.py`.
 
 After each digest that called the model, a second message reports its tokens, time and API-equivalent price, plus the month and all-time totals (table `usage`). The price is not billed: the subscription covers it. `claude -p` runs with `MAX_THINKING_TOKENS=0`: thinking made each batch about five times slower and four times more expensive without better summaries. When a task needs something done in the container more than once, add a command here instead of running ad hoc Python in it.
 
@@ -25,8 +25,8 @@ Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests
 
 - Python standard library only: no third-party packages, in the app or the tests.
 - Code, comments, commit messages and docs in English. Texts the bot sends to Telegram are in Romanian with full diacritics.
-- `config.json` is the only configuration, secrets included (mode 600, git-ignored). Never commit it, never print secrets from it, never add a second source such as environment variables or a `.env` file. Every key is described in `src/daily_brief/config.schema.json`; a new key goes there, into `config.example.json` and into `config.py`, and the test that validates the example must keep passing. Provider presets in `config.py` and the schema's `provider` enum must match (a test checks it).
-- The bot reloads `config.json` when it changes and reports errors to the chat; keep it that way, so the owner can fix the config from a phone.
+- `config/config.json` is the only configuration, secrets included (mode 600, git-ignored). The bot writes into it only through `config.set_digest_times` (`/ore`), which changes the `times` text alone and keeps mode 600. Never commit it, never print secrets from it, never add a second source such as environment variables or a `.env` file. Every key is described in `src/daily_brief/config.schema.json`; a new key goes there, into `config/config.example.json` and into `config.py`, and the test that validates the example must keep passing. Provider presets in `config.py` and the schema's `provider` enum must match (a test checks it).
+- The bot reloads `config/config.json` when it changes and reports errors to the chat; keep it that way, so the owner can fix the config from a phone.
 - Mail is fetched with `BODY.PEEK`: nothing may be marked as read. Delete means MOVE to the account's Trash, never `\Deleted` plus a full EXPUNGE, which would remove other mail too.
 - The model only gets sender, subject and the first `body_chars` characters of each mail, with no tools. Only the buttons act on mailboxes.
 - Account names key the saved mailbox state and stored items; renaming an account makes it start over from `first_run_days`.

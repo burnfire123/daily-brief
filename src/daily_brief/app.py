@@ -23,9 +23,15 @@ MAX_LOOKBACK_DAYS = 60
 # The menu Telegram shows next to the input field.
 COMMANDS = [
     {"command": "digest", "description": "Mailurile noi; cu un număr, ultimele N zile"},
+    {"command": "ore", "description": "Orele digestului automat"},
     {"command": "monitor", "description": "Versiune, conturi, consum"},
     {"command": "help", "description": "Comenzi și butoane"},
 ]
+
+
+def _clock(text: str) -> str | None:
+    m = re.fullmatch(r"([01]?[0-9]|2[0-3])[:.]([0-5][0-9])", text)
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else None
 
 
 def next_run(times: list[str], tz: ZoneInfo, now: datetime) -> datetime | None:
@@ -121,10 +127,27 @@ class Bot:
                 digest.lookback(self.cfg, self.store, self.tg, int(rest))
             else:
                 self.tg.send(f"Scrie /digest sau /digest 7, cu un număr de zile între 1 și {MAX_LOOKBACK_DAYS}.")
+        elif command == "/ore":
+            self.tg.send(self.change_times(rest.split()))
         elif command == "/monitor":
             self.tg.send(self.monitor_text())
         elif command in ("/help", "/start"):
             self.tg.send(self.help_text())
+
+    def change_times(self, args: list[str]) -> str:
+        if not args:
+            current = ", ".join(self.cfg.digest_times) or "niciuna, doar la /digest"
+            return f"Ore digest: {current}.\nSchimbă cu /ore 07:30 19:00, sau /ore off ca să le oprești."
+        times = [] if args == ["off"] else sorted({_clock(a) for a in args})
+        if None in times:
+            return "Orele se scriu ca 7:30 sau 07:30, separate prin spațiu; /ore off le oprește."
+        try:
+            config_mod.set_digest_times(self.cfg.path, times)
+        except Exception as e:
+            log.exception("writing digest times failed")
+            return f"⚠️ Nu am putut schimba orele: {html.escape(str(e))[:300]}"
+        return (f"✅ Ore noi: {', '.join(times)}." if times else "✅ Digestul automat e oprit.") + \
+            " Se aplică în cel mult un minut."
 
     def help_text(self) -> str:
         times = " și ".join(self.cfg.digest_times)
@@ -132,6 +155,7 @@ class Bot:
             "<b>Comenzi</b>",
             "/digest: mailurile noi de la ultimul digest",
             f"/digest 7: toate mailurile din ultimele 7 zile, și cele deja arătate (cel mult {MAX_LOOKBACK_DAYS})",
+            "/ore 07:30 19:00: schimbă orele digestului automat (/ore off îl oprește)",
             "/monitor: versiune, conturi, consum",
             "/help: mesajul ăsta",
             "",

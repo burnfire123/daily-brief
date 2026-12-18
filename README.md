@@ -25,7 +25,7 @@ If summarizing fails, the mailbox state is not advanced, so the same mail is pic
    ```sh
    claude setup-token
    ```
-4. Copy `config.example.json` to `config.json` (git ignores it), fill it in, then `chmod 600 config.json` and `mkdir data` (so the folder belongs to you, not to root). `config.json` is the only configuration, secrets included.
+4. Copy `config/config.example.json` to `config/config.json` (git ignores it), fill it in, then `chmod 600 config/config.json` and `mkdir data` (so the folder belongs to you, not to root). `config/config.json` is the only configuration, secrets included. The container mounts the `config` folder writable, because `/ore` in the chat writes the digest times into it.
    Every entry in `mail` is one account, so a second Gmail is one more line. `provider` fills in the IMAP host; for another server, set `host` (and `port`, if not 993). `"enabled": false` skips an account. Names must stay the same once set, because they key the saved mailbox state.
 
    `src/daily_brief/config.schema.json` describes every key, and editors that read `$schema` (VS Code, JetBrains) check the file as you type. The bot checks it at startup too. It also watches the file: a change takes effect within a minute, without a restart. If the new file is wrong, the bot sends the errors to the chat, each with its place (for example `config.mail[1].provider: must be one of ...`), and waits until the file is fixed.
@@ -51,7 +51,7 @@ docker compose exec daily-brief daily-brief notify "test"
 
 On the old home server the command is `docker-compose`.
 
-In the chat: `/digest`, `/digest 7` (the last 7 days, also mail already shown), `/monitor` and `/help`. After a digest that called the model, a second message shows its tokens, time and API-equivalent price with the month's and all-time totals; the subscription covers it, nothing is billed.
+In the chat: `/digest`, `/digest 7` (the last 7 days, also mail already shown), `/ore 07:30 19:00` (the digest times; `/ore off` stops them), `/monitor` and `/help`. After a digest that called the model, a second message shows its tokens, time and API-equivalent price with the month's and all-time totals; the subscription covers it, nothing is billed.
 
 ## Try the model without mail or Telegram
 
@@ -71,7 +71,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 
 `.github/workflows/ci.yml` runs the tests (on Python 3.11, as in the image) and builds the image on every pull request and push. On `main`, once both pass, it moves the `release` branch to that commit.
 
-The server pulls; GitHub never connects to it. There, the app folder is a clone of this repository with a read-only deploy key, and cron runs `deploy/update.sh` every 5 minutes. When `release` has moved, the script checks it out, rebuilds and restarts the container, and reports the result in the chat. If the build fails, the old container keeps running and the same commit is not tried again; the next fix pushed to `main` is. `config.json` and `data/` are not in git, so the update leaves them alone.
+The server pulls; GitHub never connects to it. There, the app folder is a clone of this repository with a read-only deploy key, and cron runs `deploy/update.sh` every 5 minutes. When `release` has moved, the script checks it out, rebuilds and restarts the container, and reports the result in the chat. If the build fails, the old container keeps running and the same commit is not tried again; the next fix pushed to `main` is. `config/config.json` and `data/` are not in git, so the update leaves them alone.
 
 ```sh
 # on the server, once

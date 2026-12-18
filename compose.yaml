@@ -6,6 +6,6 @@ services:
     network_mode: host   # nothing listens; host DNS avoids bridge DNS problems on some hosts
     restart: unless-stopped
     volumes:
-      # The folder, not the file: editors that save by renaming would leave a file mount on the old copy.
-      - .:/config:ro
+      # The folder, not the file: editors that save by renaming, and /ore, replace the file.
+      - ./config:/config
       - ./data:/app/data
