@@ -32,6 +32,8 @@ If summarizing fails, the mailbox state is not advanced, so the same mail is pic
    docker compose logs -f
    ```
 
+The image pins Claude Code 2.1.112, the last release that runs on Node. Later releases are native binaries that need a CPU with AVX. On a CPU with AVX, pass a newer version with `--build-arg CLAUDE_CODE_VERSION=...`. The container uses the host network, because Docker's bridge DNS failed on the home server.
+
 ## Try the model without mail or Telegram
 
 ```sh

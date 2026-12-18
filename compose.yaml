@@ -1,6 +1,9 @@
 services:
   daily-brief:
-    build: .
+    build:
+      context: .
+      network: host
+    network_mode: host   # nothing listens; host DNS avoids bridge DNS problems on some hosts
     restart: unless-stopped
     env_file: .env
     volumes:

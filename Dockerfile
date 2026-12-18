@@ -1,19 +1,21 @@
-FROM python:3.13-slim
+FROM node:22-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --uid 1000 app
-USER app
-WORKDIR /app
+# 2.1.112 is the last Claude Code release that runs on Node; later ones are native
+# binaries that need AVX, which the target CPUs (Athlon II, Celeron J4105) lack.
+ARG CLAUDE_CODE_VERSION=2.1.112
+RUN npm install -g --omit=optional @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+    && npm cache clean --force
 
-RUN curl -fsSL https://claude.ai/install.sh | bash
-ENV PATH=/home/app/.local/bin:$PATH \
-    DISABLE_AUTOUPDATER=1 \
+USER node
+WORKDIR /app
+ENV DISABLE_AUTOUPDATER=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src
 
-COPY --chown=app src /app/src
+COPY --chown=node src /app/src
 
-CMD ["python", "-m", "daily_brief", "run", "--config", "/config/config.toml"]
+CMD ["python3", "-m", "daily_brief", "run", "--config", "/config/config.toml"]
