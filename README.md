@@ -1,6 +1,6 @@
 # daily-brief
 
-A personal daily brief on Telegram. It reads new mail from several IMAP accounts, has Claude summarize each mail in one sentence, and sends the digest to a Telegram bot. Every mail gets **Delete** / **Keep** buttons; unimportant mail is grouped with one **Delete all** button. Delete moves the mail to the account's Trash over IMAP, never deletes it for good.
+A personal daily brief on Telegram. It reads new mail from several IMAP accounts, has Claude summarize each mail in a few words, and sends the digest to a Telegram bot as one message: one numbered line per mail, a 🗑 button per number, one button for all unimportant mail and one to keep the rest. Pressing a button edits the same message. A scheduled digest with no new mail sends nothing. Delete moves the mail to the account's Trash over IMAP, never deletes it for good.
 
 Planned next sources: calendars (secret iCal URLs), open work to-dos from Notion, absences from absence.io.
 

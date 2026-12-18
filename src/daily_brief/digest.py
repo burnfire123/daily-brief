@@ -1,7 +1,7 @@
 import html
 import logging
 import uuid
-from dataclasses import dataclass
+from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -19,17 +19,6 @@ CATEGORY_LABELS = {
     "tehnic": "Tehnic", "social": "Social", "reclama": "Reclamă", "spam_phishing": "Spam/phishing",
 }
 LOW_IMPORTANCE = 1
-
-
-@dataclass
-class Entry:
-    item_id: int
-    mail: Mail
-    summary: llm.Summary | None
-
-    @property
-    def importance(self) -> int:
-        return self.summary.importance if self.summary else 3
 
 
 def collect(cfg: Config, store: Store) -> tuple[list[tuple[str, int, int, list[Mail]]], list[str]]:
@@ -50,7 +39,7 @@ def collect(cfg: Config, store: Store) -> tuple[list[tuple[str, int, int, list[M
     return found, errors
 
 
-def run(cfg: Config, store: Store, tg: Telegram) -> None:
+def run(cfg: Config, store: Store, tg: Telegram, manual: bool = False) -> None:
     found, errors = collect(cfg, store)
     mails = [m for _, _, _, fresh in found for m in fresh]
     try:
@@ -61,63 +50,73 @@ def run(cfg: Config, store: Store, tg: Telegram) -> None:
         tg.send(f"⚠️ Digestul nu s-a putut face: {html.escape(str(e))[:500]}")
         return
 
-    entries = [Entry(store.add_item(m, s), m, s) for m, s in zip(mails, summaries)]
+    ids = [store.add_item(m, s) for m, s in zip(mails, summaries)]
     for account, validity, highest, _ in found:
         store.set_mailbox_state(account, validity, highest)
-    send(cfg, store, tg, entries, errors)
+    if not ids and not errors and not manual:
+        return
 
-
-def send(cfg: Config, store: Store, tg: Telegram, entries: list[Entry], errors: list[str]) -> None:
+    group = uuid.uuid4().hex[:12]
+    store.set_group(ids, group)
     now = datetime.now(ZoneInfo(cfg.timezone))
-    for text, buttons, group, ids in render(entries, errors, now):
-        tg.send(text, buttons)
-        if group:
-            store.set_group(ids, group)
-
-
-def render(entries: list[Entry], errors: list[str], now: datetime):
-    """Yield (text, buttons, group id, item ids) for each Telegram message of one digest."""
-    important = sorted((e for e in entries if e.importance > LOW_IMPORTANCE),
-                       key=lambda e: -e.importance)
-    low = [e for e in entries if e.importance <= LOW_IMPORTANCE]
-
-    header = f"📬 <b>Digest {now:%d.%m %H:%M}</b>: "
-    if entries:
-        header += f"{len(entries)} mailuri noi, {len(important)} de citit"
-    else:
-        header += "niciun mail nou"
+    header = f"📬 <b>{now:%d.%m %H:%M}</b>"
     for err in errors:
         header += f"\n⚠️ {html.escape(err)[:300]}"
-    yield header, None, None, []
+    store.add_digest(group, header)
+    tg.send(*render(group, header, store.group_items(group)))
 
-    for e in important:
-        yield item_text(e), item_buttons(e.item_id), None, [e.item_id]
 
+def render(group: str, header: str, rows) -> tuple[str, list]:
+    """The digest as one Telegram message, rebuilt from the store after every button press."""
+    important = sorted((r for r in rows if _importance(r) > LOW_IMPORTANCE),
+                       key=lambda r: (-_importance(r), r["id"]))
+    low = [r for r in rows if _importance(r) <= LOW_IMPORTANCE]
+
+    lines = [header]
+    if not rows:
+        lines.append("Niciun mail nou.")
+    item_buttons = []
+    for n, r in enumerate(important, 1):
+        mark = "❗" if _importance(r) >= 5 else ""
+        name = short_sender(r["sender"])
+        line = f"{n}. {mark}<b>{html.escape(name)}</b>: {html.escape(drop_name(r['summary'] or r['subject'], name))}"
+        if r["status"] == "deleted":
+            line = f"<s>{line}</s>"
+        elif r["status"] == "pending":
+            item_buttons.append((f"🗑 {n}", f"d:{r['id']}"))
+        lines.append(line)
+
+    buttons = [item_buttons[i:i + 5] for i in range(0, min(len(item_buttons), 40), 5)]
     if low:
-        group = uuid.uuid4().hex[:12]
-        lines = [f"<b>Neimportante ({len(low)})</b>"]
-        for e in low:
-            label = CATEGORY_LABELS.get(e.summary.category, "") if e.summary else ""
-            lines.append(f"• {html.escape(e.mail.sender)}: {html.escape(e.mail.subject)}"
-                         + (f" <i>({label})</i>" if label else ""))
-        buttons = [[(f"🗑 Șterge toate ({len(low)})", f"dg:{group}"), ("✓ Păstrează", f"kg:{group}")]]
-        yield "\n".join(lines)[:4000], buttons, group, [e.item_id for e in low]
+        counts = Counter(CATEGORY_LABELS.get(r["category"], "altele").lower() for r in low)
+        line = html.escape(f"+{len(low)} neimportante: "
+                           + ", ".join(f"{c} {k}" for k, c in counts.most_common()))
+        lines.append(f"<s>{line}</s>" if all(r["status"] == "deleted" for r in low) else line)
+        pending_low = [r for r in low if r["status"] == "pending"]
+        if pending_low:
+            buttons.append([(f"🗑 Neimportante ({len(pending_low)})", f"dl:{group}")])
+    if any(r["status"] == "pending" for r in rows):
+        buttons.append([("✓ Păstrează restul", f"ok:{group}")])
+
+    text = "\n".join(lines)
+    if len(text) > 4000:
+        text = text[:3990] + "\n…"
+    return text, buttons
 
 
-def item_text(e: Entry) -> str:
-    s = e.summary
-    return format_item(s.importance if s else None, s.category if s else None, s.text if s else None,
-                       e.mail.sender, e.mail.account, e.mail.subject)
+def short_sender(sender: str) -> str:
+    name = sender.split(" <")[0].strip().strip('"')
+    return name[:30] or sender
 
 
-def format_item(importance, category, summary, sender, account, subject) -> str:
-    if summary:
-        head = f"<b>{importance}/5 · {CATEGORY_LABELS.get(category, category)}</b>"
-    else:
-        head = "<b>Fără rezumat</b>"
-    meta = f"<i>{html.escape(sender)}</i> · {html.escape(account)}\n{html.escape(subject)}"
-    return "\n".join(p for p in (head, meta, html.escape(summary or "")) if p)[:4000]
+def drop_name(text: str, name: str) -> str:
+    """The model sometimes starts the summary with the sender, which the line already shows."""
+    for prefix in (name, name.split()[0] if name.split() else ""):
+        if prefix and text.lower().startswith(prefix.lower()) and text[len(prefix):][:1] in (":", " "):
+            rest = text[len(prefix):].lstrip(": ")
+            return rest[:1].upper() + rest[1:] if rest else text
+    return text
 
 
-def item_buttons(item_id: int):
-    return [[("🗑 Șterge", f"d:{item_id}"), ("✓ Păstrează", f"k:{item_id}")]]
+def _importance(row) -> int:
+    return row["importance"] if row["importance"] is not None else 3

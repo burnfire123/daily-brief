@@ -34,12 +34,8 @@ class Bot:
         self.tg = Telegram(cfg.telegram_token, cfg.telegram_chat_id)
         self.accounts = {a.name: a for a in cfg.accounts}
 
-    def digest(self) -> None:
-        try:
-            digest.run(self.cfg, self.store, self.tg)
-        except Exception as e:
-            log.exception("digest failed")
-            self.tg.send(f"⚠️ Eroare la digest: {e}"[:500])
+    def digest(self, manual: bool = False) -> None:
+        digest.run(self.cfg, self.store, self.tg, manual)
 
     def trash(self, rows) -> tuple[int, list[str]]:
         by_account = defaultdict(list)
@@ -68,49 +64,37 @@ class Bot:
         if msg.get("chat", {}).get("id") != self.cfg.telegram_chat_id:
             return
         action, _, arg = (cq.get("data") or "").partition(":")
-        message_id = msg["message_id"]
-
-        if action in ("d", "k"):
+        if action == "d":
             row = self.store.item(int(arg))
-            if row is None:
-                self.tg.answer_callback(cq["id"], "Nu mai găsesc mailul.")
-                return
-            text = digest.format_item(row["importance"], row["category"], row["summary"],
-                                      row["sender"], row["account"], row["subject"])
-            if action == "d":
-                moved, errors = self.trash([row])
-                if errors:
-                    self.tg.answer_callback(cq["id"], errors[0][:190])
-                    return
-                self.tg.edit(message_id, text + "\n\n🗑 <i>Mutat în Trash</i>")
-            else:
-                self.store.set_status(row["id"], "kept")
-                self.tg.edit(message_id, text + "\n\n✓ <i>Păstrat</i>")
-            self.tg.answer_callback(cq["id"])
+            group, rows = (row["grp"], [row]) if row else (None, [])
+        elif action in ("dl", "ok"):
+            group = arg
+            rows = [r for r in self.store.group_items(group)
+                    if action == "ok" or (r["importance"] or 3) <= digest.LOW_IMPORTANCE]
+        else:
+            return
+        header = self.store.digest_header(group) if group else None
+        if header is None:
+            self.tg.answer_callback(cq["id"], "Digestul ăsta nu mai există.")
+            return
 
-        elif action in ("dg", "kg"):
-            rows = self.store.group_items(arg)
-            if action == "dg":
-                moved, errors = self.trash(rows)
-                text = f"🗑 {moved} mailuri neimportante mutate în Trash"
-                if errors:
-                    text += "\n⚠️ " + "\n⚠️ ".join(errors)
-                    self.tg.edit(message_id, text[:4000], [[("🗑 Încearcă din nou", f"dg:{arg}")]])
-                else:
-                    self.tg.edit(message_id, text)
-            else:
-                for row in rows:
-                    if row["status"] == "pending":
-                        self.store.set_status(row["id"], "kept")
-                self.tg.edit(message_id, f"✓ {len(rows)} mailuri neimportante păstrate")
-            self.tg.answer_callback(cq["id"])
+        errors = []
+        if action == "ok":
+            for r in rows:
+                if r["status"] == "pending":
+                    self.store.set_status(r["id"], "kept")
+        else:
+            _, errors = self.trash(rows)
+        text, buttons = digest.render(group, header, self.store.group_items(group))
+        self.tg.edit(msg["message_id"], text, buttons)
+        self.tg.answer_callback(cq["id"], errors[0][:190] if errors else "")
 
     def on_message(self, message: dict) -> None:
         if message.get("chat", {}).get("id") != self.cfg.telegram_chat_id:
             return
         text = (message.get("text") or "").strip()
         if text.startswith("/digest"):
-            self.digest()
+            self.digest(manual=True)
         elif text.startswith("/start") or text.startswith("/help"):
             self.tg.send("Scrie /digest pentru un rezumat al mailurilor noi.")
 
@@ -167,12 +151,13 @@ def cmd_preview(args) -> None:
     cfg = llm.LlmConfig(model=args.model)
     t = time.time()
     summaries = llm.summarize(mails, cfg)
-    entries = [digest.Entry(i, m, s) for i, (m, s) in enumerate(zip(mails, summaries))]
-    for text, buttons, _, _ in digest.render(entries, [], datetime.now()):
-        print(text)
-        if buttons:
-            print("  " + " | ".join(label for row in buttons for label, _ in row))
-        print()
+    rows = [{"id": i, "sender": m.sender, "subject": m.subject, "status": "pending",
+             "summary": s.text if s else None, "importance": s.importance if s else None,
+             "category": s.category if s else None} for i, (m, s) in enumerate(zip(mails, summaries))]
+    text, buttons = digest.render("preview", f"📬 <b>{datetime.now():%d.%m %H:%M}</b>", rows)
+    print(text)
+    for row in buttons:
+        print("  [" + "] [".join(label for label, _ in row) + "]")
     print(f"({len(mails)} mails, {time.time() - t:.1f} s)")
 
 
@@ -198,7 +183,7 @@ def main() -> None:
     else:
         bot = Bot(config_mod.load(args.config))
         if args.cmd == "digest":
-            bot.digest()
+            bot.digest(manual=True)
         else:
             bot.run_forever()
 

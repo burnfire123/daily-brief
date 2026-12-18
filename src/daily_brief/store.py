@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS items (
     grp TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS digests (
+    grp TEXT PRIMARY KEY,
+    header TEXT NOT NULL
+);
 """
 
 
@@ -70,3 +74,11 @@ class Store:
 
     def group_items(self, group: str) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM items WHERE grp = ? ORDER BY id", (group,)).fetchall()
+
+    def add_digest(self, group: str, header: str) -> None:
+        self.db.execute("INSERT INTO digests (grp, header) VALUES (?, ?)", (group, header))
+        self.db.commit()
+
+    def digest_header(self, group: str) -> str | None:
+        row = self.db.execute("SELECT header FROM digests WHERE grp = ?", (group,)).fetchone()
+        return row["header"] if row else None

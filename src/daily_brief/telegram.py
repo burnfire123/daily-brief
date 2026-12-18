@@ -39,7 +39,11 @@ class Telegram:
         params = {"chat_id": self.chat_id, "message_id": message_id, "text": text,
                   "parse_mode": "HTML", "disable_web_page_preview": True,
                   "reply_markup": _keyboard(buttons or [])}
-        self.call("editMessageText", **params)
+        try:
+            self.call("editMessageText", **params)
+        except TelegramError as e:
+            if "message is not modified" not in str(e):
+                raise
 
     def answer_callback(self, callback_id: str, text: str = "") -> None:
         self.call("answerCallbackQuery", callback_query_id=callback_id, text=text)

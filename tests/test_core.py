@@ -107,25 +107,39 @@ class LlmParseTest(unittest.TestCase):
         self.assertIn('<mail id="1">\nDe la: Z', prompt)
 
 
+def row(i, importance, category, summary, status="pending"):
+    return {"id": i, "sender": '"Lidl" <n@lidl.ro>', "subject": "Oferte <b>", "status": status,
+            "summary": summary, "importance": importance, "category": category}
+
+
 class RenderTest(unittest.TestCase):
-    def test_groups_low_importance(self):
-        m = Mail("gmail", 1, 1, "", "Lidl <n@lidl.ro>", "Oferte <b>", "")
-        entries = [
-            digest.Entry(1, m, llm.Summary("reclama", 1, "reclamă")),
-            digest.Entry(2, m, llm.Summary("personal", 3, "ceva")),
-            digest.Entry(3, m, llm.Summary("autoritati", 5, "urgent")),
-            digest.Entry(4, m, None),
-        ]
-        msgs = list(digest.render(entries, ["yahoo: timeout"], datetime(2026, 12, 18, 8, 0)))
-        self.assertIn("4 mailuri noi, 3 de citit", msgs[0][0])
-        self.assertIn("yahoo: timeout", msgs[0][0])
-        self.assertTrue(msgs[1][0].startswith("<b>5/5"))
-        self.assertEqual(msgs[1][1], [[("🗑 Șterge", "d:3"), ("✓ Păstrează", "k:3")]])
-        self.assertIn("Fără rezumat", "".join(t for t, *_ in msgs))
-        low = msgs[-1]
-        self.assertIn("Oferte &lt;b&gt;", low[0])
-        self.assertEqual(low[3], [1])
-        self.assertTrue(low[1][0][0][1].startswith("dg:"))
+    def test_one_compact_message(self):
+        rows = [row(1, 1, "reclama", "reclamă"), row(2, 3, "personal", "ceva"),
+                row(3, 5, "autoritati", "urgent"), row(4, None, None, None),
+                row(5, 1, "social", "x", "deleted")]
+        text, buttons = digest.render("g1", "H", rows)
+        lines = text.split("\n")
+        self.assertEqual(lines[1], "1. ❗<b>Lidl</b>: urgent")
+        self.assertIn("Oferte &lt;b&gt;", text)
+        self.assertEqual(lines[-1], "+2 neimportante: 1 reclamă, 1 social")
+        self.assertEqual(buttons[0], [("🗑 1", "d:3"), ("🗑 2", "d:2"), ("🗑 3", "d:4")])
+        self.assertEqual(buttons[1], [("🗑 Neimportante (1)", "dl:g1")])
+        self.assertEqual(buttons[2], [("✓ Păstrează restul", "ok:g1")])
+
+    def test_finished_digest_has_no_buttons(self):
+        rows = [row(1, 5, "facturi", "plătește", "deleted"), row(2, 1, "reclama", "r", "deleted")]
+        text, buttons = digest.render("g1", "H", rows)
+        self.assertIn("<s>1. ❗<b>Lidl</b>: plătește</s>", text)
+        self.assertIn("<s>+1 neimportante: 1 reclamă</s>", text)
+        self.assertEqual(buttons, [])
+
+    def test_drop_name(self):
+        self.assertEqual(digest.drop_name("Mama întreabă: vii?", "Mama"), "Întreabă: vii?")
+        self.assertEqual(digest.drop_name("E.ON factură 10 lei", "E.ON Energie"), "Factură 10 lei")
+        self.assertEqual(digest.drop_name("Mamaliga", "Mama"), "Mamaliga")
+
+    def test_empty(self):
+        self.assertEqual(digest.render("g", "H", []), ("H\nNiciun mail nou.", []))
 
 
 class StoreTest(unittest.TestCase):
@@ -141,6 +155,9 @@ class StoreTest(unittest.TestCase):
             self.assertTrue(s.known(m.key))
             s.set_group([i], "grp1")
             self.assertEqual([r["id"] for r in s.group_items("grp1")], [i])
+            s.add_digest("grp1", "H")
+            self.assertEqual(s.digest_header("grp1"), "H")
+            self.assertIsNone(s.digest_header("nope"))
 
 
 class ScheduleTest(unittest.TestCase):
