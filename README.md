@@ -37,6 +37,19 @@ If summarizing fails, the mailbox state is not advanced, so the same mail is pic
 
 The image pins Claude Code 2.1.112, the last release that runs on Node. Later releases are native binaries that need a CPU with AVX. On a CPU with AVX, pass a newer version with `--build-arg CLAUDE_CODE_VERSION=...`. The container uses the host network, because Docker's bridge DNS failed on the home server.
 
+## Helper commands
+
+The image has a `daily-brief` command; run it in the running container:
+
+```sh
+docker compose exec daily-brief daily-brief accounts --days 14   # log in to every account, count recent mail
+docker compose exec daily-brief daily-brief digest --days 14     # send a digest of the last 14 days now
+docker compose exec daily-brief daily-brief digest --account "Gmail muncă" --days 3
+docker compose exec daily-brief daily-brief notify "test"
+```
+
+`digest --days` leaves out mail that was already in a digest. On the old home server the command is `docker-compose`.
+
 ## Try the model without mail or Telegram
 
 ```sh
@@ -63,3 +76,7 @@ ssh-keygen -t ed25519 -N '' -f ~/.ssh/daily_brief_deploy     # add the .pub as a
 git clone -c core.sshCommand='ssh -i ~/.ssh/daily_brief_deploy' -b release git@github.com:burnfire123/daily-brief.git
 (crontab -l; echo '*/5 * * * * ~/daily-brief/deploy/update.sh') | crontab -
 ```
+
+## For AI agents
+
+`AGENTS.md` holds the rules and commands; `CLAUDE.md` points to it.

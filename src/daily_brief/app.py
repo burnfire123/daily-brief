@@ -1,4 +1,5 @@
 import argparse
+import dataclasses
 import html
 import json
 import logging
@@ -207,18 +208,51 @@ def serve(path: str) -> None:
         log.info("%s changed, loading it again", path)
 
 
+def cmd_digest(cfg: config_mod.Config, days: int | None, account: str | None) -> None:
+    if account:
+        cfg = dataclasses.replace(cfg, accounts=[a for a in cfg.accounts if a.name == account])
+        if not cfg.accounts:
+            raise SystemExit(f"no enabled account named {account!r}")
+    bot = Bot(dataclasses.replace(cfg, first_run_days=days) if days is not None else cfg)
+    if days is not None:
+        for a in bot.cfg.accounts:
+            bot.store.forget_mailbox(a.name)
+    bot.digest(manual=True)
+
+
+def cmd_accounts(cfg: config_mod.Config, days: int) -> None:
+    store = Store(cfg.data_dir / "daily-brief.sqlite")
+    for a in cfg.accounts:
+        _, last_uid = store.mailbox_state(a.name)
+        try:
+            with MailSource(a) as src:
+                status = f"login OK, {src.count_since(days)} mails in {a.folder} in the last {days} days"
+        except Exception as e:
+            status = f"FAILED: {e}"
+        print(f"{a.name} ({a.user}): {status}; last UID seen: {last_uid}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="daily-brief")
     sub = p.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", help="run the Telegram bot and the scheduled digests")
-    r.add_argument("--config", default="config.json")
-    d = sub.add_parser("digest", help="send one digest now and exit")
-    d.add_argument("--config", default="config.json")
+    default_config = os.environ.get("DAILY_BRIEF_CONFIG", "config.json")
+
+    def command(name, help):
+        c = sub.add_parser(name, help=help)
+        c.add_argument("--config", default=default_config)
+        return c
+
+    command("run", "run the Telegram bot and the scheduled digests")
+    d = command("digest", "send one digest now and exit")
+    d.add_argument("--days", type=int, help="look back this many days instead of from the last digest; "
+                                            "mails already in a digest are left out")
+    d.add_argument("--account", help="only this account")
+    a = command("accounts", "log in to every account and count its recent mail")
+    a.add_argument("--days", type=int, default=1)
+    n = command("notify", "send one message to the chat and exit")
+    n.add_argument("text")
     c = sub.add_parser("chat-id", help="show chat ids that wrote to the bot")
     c.add_argument("token")
-    n = sub.add_parser("notify", help="send one message to the chat and exit")
-    n.add_argument("text")
-    n.add_argument("--config", default="config.json")
     v = sub.add_parser("preview", help="summarize a JSON file of mails and print the digest")
     v.add_argument("mails")
     v.add_argument("--model", default="haiku")
@@ -227,18 +261,23 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.cmd == "chat-id":
         cmd_chat_id(args)
-    elif args.cmd == "preview":
+        return
+    if args.cmd == "preview":
         cmd_preview(args)
-    elif args.cmd == "notify":
+        return
+    if args.cmd == "run":
+        serve(args.config)
+        return
+    try:
         cfg = config_mod.load(args.config)
+    except config_mod.ConfigError as e:
+        raise SystemExit(f"config error: {e}")
+    if args.cmd == "notify":
         Telegram(cfg.telegram_token, cfg.telegram_chat_id).send(html.escape(args.text))
     elif args.cmd == "digest":
-        try:
-            Bot(config_mod.load(args.config)).digest(manual=True)
-        except config_mod.ConfigError as e:
-            raise SystemExit(f"config error: {e}")
-    else:
-        serve(args.config)
+        cmd_digest(cfg, args.days, args.account)
+    elif args.cmd == "accounts":
+        cmd_accounts(cfg, args.days)
 
 
 if __name__ == "__main__":

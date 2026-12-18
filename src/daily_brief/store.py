@@ -46,6 +46,11 @@ class Store:
                               (account,)).fetchone()
         return (row["uidvalidity"], row["last_uid"]) if row else (None, None)
 
+    def forget_mailbox(self, account: str) -> None:
+        """The next digest of this account looks back first_run_days again."""
+        self.db.execute("DELETE FROM mailbox_state WHERE account = ?", (account,))
+        self.db.commit()
+
     def set_mailbox_state(self, account: str, uidvalidity: int, last_uid: int) -> None:
         self.db.execute(
             "INSERT INTO mailbox_state (account, uidvalidity, last_uid) VALUES (?, ?, ?) "

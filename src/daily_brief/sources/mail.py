@@ -137,6 +137,11 @@ class MailSource:
                 mails.append(parse_message(raw, self.account.name, uidvalidity, uid, body_chars))
         return uidvalidity, highest, mails
 
+    def count_since(self, days: int) -> int:
+        self._select(self.account.folder, readonly=True)
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%d-%b-%Y")
+        return len(_check(self.imap.uid("SEARCH", None, f"SINCE {since}"), "SEARCH")[0].split())
+
     def trash_folder(self) -> str:
         if self.account.trash_folder:
             return self.account.trash_folder

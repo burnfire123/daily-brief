@@ -1,0 +1,42 @@
+# Working on daily-brief
+
+A personal digest bot: it reads new mail from several IMAP accounts, has Claude Haiku summarize each mail in a few words through the owner's Claude subscription (`claude -p`), and sends one Telegram message with delete buttons. It runs in Docker on a home server. README.md explains the setup; this file lists what to keep in mind when changing it.
+
+## Commands
+
+| What | Command |
+| --- | --- |
+| Tests (stdlib unittest, Python 3.11 like the image) | `PYTHONPATH=src python3 -m unittest discover -s tests` |
+| Try the model on sample mails, no IMAP or Telegram | `PYTHONPATH=src python3 -m daily_brief preview examples/sample-mails.json` |
+| Build the image | `docker build -t daily-brief .` |
+| Helpers inside the running container (on the server, in `~/daily-brief`) | `docker-compose exec daily-brief daily-brief <command>` |
+
+Container commands (`daily-brief --help`): `accounts [--days N]` logs in to every account and counts its recent mail; `digest [--days N] [--account NAME]` sends a digest now, optionally looking back N days; `notify TEXT` writes to the chat. When a task needs something done in the container more than once, add a command here instead of running ad hoc Python in it.
+
+## Deploying
+
+Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests and builds the image, then moves the `release` branch; the server's cron runs `deploy/update.sh` every 5 minutes, which rebuilds the container and reports the result in the chat. Push to `main` only what may run on the server. Nothing connects from GitHub to the server.
+
+## Rules
+
+- Python standard library only: no third-party packages, in the app or the tests.
+- Code, comments, commit messages and docs in English. Texts the bot sends to Telegram are in Romanian with full diacritics.
+- `config.json` is the only configuration, secrets included (mode 600, git-ignored). Never commit it, never print secrets from it, never add a second source such as environment variables or a `.env` file. Every key is described in `src/daily_brief/config.schema.json`; a new key goes there, into `config.example.json` and into `config.py`, and the test that validates the example must keep passing. Provider presets in `config.py` and the schema's `provider` enum must match (a test checks it).
+- The bot reloads `config.json` when it changes and reports errors to the chat; keep it that way, so the owner can fix the config from a phone.
+- Mail is fetched with `BODY.PEEK`: nothing may be marked as read. Delete means MOVE to the account's Trash, never `\Deleted` plus a full EXPUNGE, which would remove other mail too.
+- The model only gets sender, subject and the first `body_chars` characters of each mail, with no tools. Only the buttons act on mailboxes.
+- Account names key the saved mailbox state and stored items; renaming an account makes it start over from `first_run_days`.
+- Claude Code is pinned to 2.1.112 in the Dockerfile: later releases are native binaries that need AVX, which the server CPUs lack. Don't bump it unless the target hardware changed.
+- The server's Docker bridge DNS is broken, so `compose.yaml` uses the host network for build and run. Keep it.
+- The digest is one compact message that is edited in place after each button press (`digest.render`); keep it short, the owner asked for that. Telegram limits: 4096 characters per message, callback data 64 bytes.
+
+## Layout
+
+- `src/daily_brief/app.py`: bot loop, button handling, config reload (`serve`), CLI commands.
+- `src/daily_brief/digest.py`: collect, summarize, store and render one digest.
+- `src/daily_brief/sources/mail.py`: IMAP (fetch new, count, move to trash).
+- `src/daily_brief/llm.py`: the `claude -p` call, system prompt and output schema.
+- `src/daily_brief/store.py`: SQLite in `data/` (mailbox positions, items, digests).
+- `src/daily_brief/config.py` + `config.schema.json`: loading and validation.
+- `deploy/update.sh`: the server side of CD.
+- Planned sources (not started): calendars, open work to-dos from Notion, absences from absence.io; each would go into `src/daily_brief/sources/`.

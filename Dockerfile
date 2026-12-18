@@ -10,12 +10,17 @@ ARG CLAUDE_CODE_VERSION=2.1.112
 RUN npm install -g --omit=optional @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && npm cache clean --force
 
+# `daily-brief <command>` inside the container, e.g. docker compose exec daily-brief daily-brief accounts
+RUN printf '#!/bin/sh\nexec python3 -m daily_brief "$@"\n' > /usr/local/bin/daily-brief \
+    && chmod +x /usr/local/bin/daily-brief
+
 USER node
 WORKDIR /app
 ENV DISABLE_AUTOUPDATER=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/src \
+    DAILY_BRIEF_CONFIG=/config/config.json
 
 COPY --chown=node src /app/src
 
-CMD ["python3", "-m", "daily_brief", "run", "--config", "/config/config.json"]
+CMD ["daily-brief", "run"]

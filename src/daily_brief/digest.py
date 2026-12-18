@@ -85,7 +85,8 @@ def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, 
             item_buttons.append((f"🗑 {n}", f"d:{r['id']}"))
         lines.append(line)
 
-    buttons = [item_buttons[i:i + 5] for i in range(0, min(len(item_buttons), 40), 5)]
+    # Telegram allows 100 buttons per message; the rest of the keyboard needs at most 3.
+    buttons = [item_buttons[i:i + 5] for i in range(0, min(len(item_buttons), 95), 5)]
     if low:
         counts = Counter(CATEGORY_LABELS.get(r["category"], "altele").lower() for r in low)
         line = html.escape(f"+{len(low)} neimportante: "
