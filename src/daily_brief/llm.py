@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -80,10 +81,13 @@ def _run_claude_cli(prompt: str, cfg: LlmConfig) -> dict:
         "--no-session-persistence",
         "--setting-sources", "project",
     ]
+    env = dict(os.environ)
+    if cfg.oauth_token:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = cfg.oauth_token
     # An empty working directory keeps any CLAUDE.md or project settings out of the call.
     with tempfile.TemporaryDirectory() as cwd:
         r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
-                           timeout=cfg.timeout_s, cwd=cwd)
+                           timeout=cfg.timeout_s, cwd=cwd, env=env)
     if r.returncode != 0:
         raise LlmError(f"claude exited {r.returncode}: {(r.stderr or r.stdout)[-500:]}")
     result = json.loads(r.stdout)

@@ -1,12 +1,12 @@
 {
   "$schema": "./src/daily_brief/config.schema.json",
-  "telegram": {"token_env": "TELEGRAM_BOT_TOKEN", "chat_id_env": "TELEGRAM_CHAT_ID"},
+  "telegram": {"token": "123456789:bot-token-from-botfather", "chat_id": 123456789},
   "digest": {"times": ["08:00", "18:00"], "timezone": "Europe/Berlin", "first_run_days": 3, "body_chars": 300},
-  "llm": {"provider": "claude-cli", "model": "haiku", "batch_size": 40, "timeout_s": 300},
+  "llm": {"provider": "claude-cli", "model": "haiku", "oauth_token": "sk-ant-oat01-from-claude-setup-token"},
   "mail": [
-    {"name": "Gmail", "provider": "gmail", "user": "you@gmail.com"},
-    {"name": "Gmail muncă", "provider": "gmail", "user": "you@company.com"},
-    {"name": "Yahoo", "provider": "yahoo", "user": "you@yahoo.com"},
-    {"name": "mailbox.org", "provider": "mailbox.org", "user": "you@example.org"}
+    {"name": "Gmail", "provider": "gmail", "user": "you@gmail.com", "password": "gmail app password"},
+    {"name": "Gmail muncă", "provider": "gmail", "user": "you@company.com", "password": "workspace app password"},
+    {"name": "mailbox.org", "provider": "mailbox.org", "user": "you@example.org", "password": "password"},
+    {"name": "Yahoo", "provider": "yahoo", "user": "you@yahoo.com", "password": "", "enabled": false}
   ]
 }

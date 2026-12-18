@@ -1,5 +1,5 @@
-.env
 config.json
 data/
 __pycache__/
 *.egg-info/
+.env

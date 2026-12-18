@@ -1,9 +1,8 @@
 import json
-import os
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 @dataclass
@@ -23,6 +22,7 @@ class LlmConfig:
     model: str = "haiku"
     batch_size: int = 40
     timeout_s: int = 300
+    oauth_token: str | None = None  # from `claude setup-token`; without it, the machine's own login
 
 
 @dataclass
@@ -50,40 +50,16 @@ PROVIDERS = {
 }
 
 
-def password_env_name(account_name: str) -> str:
-    """Default variable for an account's password: "Gmail muncă" reads MAIL_PASSWORD_GMAIL_MUNCA."""
-    ascii_name = unicodedata.normalize("NFKD", account_name).encode("ascii", "ignore").decode()
-    return "MAIL_PASSWORD_" + re.sub(r"[^A-Z0-9]+", "_", ascii_name.upper()).strip("_")
-
-
 def _mail_account(a: dict) -> MailAccount:
-    name = a["name"]
-    host = a.get("host") or PROVIDERS.get(a.get("provider", ""))
-    if not host:
-        raise ConfigError(f"mail account {name}: set host, or provider to one of {', '.join(PROVIDERS)}")
-    if "password_env" not in a and "password" not in a:
-        a = {**a, "password_env": password_env_name(name)}
     return MailAccount(
-        name=name,
-        host=host,
+        name=a["name"],
+        host=a.get("host") or PROVIDERS[a["provider"]],
         user=a["user"],
-        password=_secret(a, "password"),
-        port=int(a.get("port", 993)),
+        password=a["password"],
+        port=a.get("port", 993),
         folder=a.get("folder", "INBOX"),
         trash_folder=a.get("trash_folder"),
     )
-
-
-def _secret(table: dict, key: str) -> str:
-    env_name = table.get(f"{key}_env")
-    if env_name:
-        value = os.environ.get(env_name)
-        if not value:
-            raise ConfigError(f"environment variable {env_name} is not set")
-        return value
-    if key in table:
-        return str(table[key])
-    raise ConfigError(f"missing {key} or {key}_env")
 
 
 class ConfigError(ValueError):
@@ -125,27 +101,33 @@ def validate(value, schema: dict = SCHEMA, where: str = "config") -> list[str]:
 def load(path: str | Path) -> Config:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as e:
+        raise ConfigError(f"cannot read {path}: {e.strerror}") from None
     except json.JSONDecodeError as e:
         raise ConfigError(f"{path}: not valid JSON, line {e.lineno} column {e.colno}: {e.msg}") from None
     errors = validate(raw)
     if errors:
         raise ConfigError(f"{path}:\n  " + "\n  ".join(errors))
 
-    tg = raw.get("telegram", {})
-    accounts = [_mail_account(a) for a in raw.get("mail", []) if a.get("enabled", True)]
-    names = [a.name for a in accounts]
+    tg = raw["telegram"]
+    names = [a["name"] for a in raw["mail"]]
     if len(set(names)) != len(names):
-        raise ConfigError("every mail account needs its own name: it keys the saved mailbox state")
-    llm = LlmConfig(**raw.get("llm", {}))
+        raise ConfigError(f"{path}: every mail account needs its own name, it keys the saved mailbox state")
+    accounts = [_mail_account(a) for a in raw["mail"] if a.get("enabled", True)]
     digest = raw.get("digest", {})
+    try:
+        ZoneInfo(digest.get("timezone", "Europe/Berlin"))
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ConfigError(f"{path}: config.digest.timezone: unknown time zone") from None
+    llm = LlmConfig(**raw.get("llm", {}))
     return Config(
-        telegram_token=_secret(tg, "token"),
-        telegram_chat_id=int(_secret(tg, "chat_id")),
+        telegram_token=tg["token"],
+        telegram_chat_id=tg["chat_id"],
         accounts=accounts,
         llm=llm,
         digest_times=list(digest.get("times", [])),
         timezone=digest.get("timezone", "Europe/Berlin"),
-        first_run_days=int(digest.get("first_run_days", 3)),
-        body_chars=int(digest.get("body_chars", 300)),
+        first_run_days=digest.get("first_run_days", 3),
+        body_chars=digest.get("body_chars", 300),
         data_dir=Path(raw.get("data_dir", "data")),
     )

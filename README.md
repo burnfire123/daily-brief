@@ -8,9 +8,9 @@ Planned next sources: calendars (secret iCal URLs), open work to-dos from Notion
 
 - **Mail:** IMAP over TLS with app passwords. Mail is fetched with `BODY.PEEK`, so nothing is marked as read. The last seen UID per account is kept in SQLite; the first run looks back `first_run_days`.
 - **Model:** one `claude -p --model haiku` call per digest, with no tools, a short system prompt instead of Claude Code's default one, and a JSON schema for the output. The model only sees sender, subject and the first 300 characters of each mail. It cannot act on the mailboxes; only the buttons can.
-- **Auth for the model:** the Claude subscription, through a long-lived token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN`. No API key, no extra cost.
-- **Telegram:** long polling, so no public port is needed. The bot answers only the chat in `TELEGRAM_CHAT_ID`.
-- **Schedule:** digests at the times in `[digest].times`, plus `/digest` in the chat at any time.
+- **Auth for the model:** the Claude subscription, through a long-lived token from `claude setup-token` in `llm.oauth_token`. No API key, no extra cost.
+- **Telegram:** long polling, so no public port is needed. The bot answers only the chat in `telegram.chat_id`.
+- **Schedule:** digests at the times in `digest.times`, plus `/digest` in the chat at any time.
 
 If summarizing fails, the mailbox state is not advanced, so the same mail is picked up by the next digest.
 
@@ -25,8 +25,10 @@ If summarizing fails, the mailbox state is not advanced, so the same mail is pic
    ```sh
    claude setup-token
    ```
-4. Copy `config.example.json` to `config.json` and `.env.example` to `.env`, fill both in, then `chmod 600 .env` and `mkdir data` (so the folder belongs to you, not to root).
-   Every entry in `mail` is one account, so a second Gmail is one more line. `provider` fills in the IMAP host, and the password is read from `MAIL_PASSWORD_<NAME>` in `.env` (the name in capitals, anything but letters and digits as `_`: `Gmail muncă` reads `MAIL_PASSWORD_GMAIL_MUNCA`). `config.schema.json` describes every key; editors that read `$schema` (VS Code, JetBrains) check the file as you type. Before restarting, check it with `docker compose run --rm daily-brief python3 -m daily_brief check --config /config/config.json`, which reports each error with its path, for example `config.mail[1].provider: must be one of ...`, and needs no network. `"enabled": false` skips an account, for example while its password is missing. Restart the bot after changing either file. Names must stay the same afterwards, because they key the saved mailbox state.
+4. Copy `config.example.json` to `config.json` (git ignores it), fill it in, then `chmod 600 config.json` and `mkdir data` (so the folder belongs to you, not to root). `config.json` is the only configuration, secrets included.
+   Every entry in `mail` is one account, so a second Gmail is one more line. `provider` fills in the IMAP host; for another server, set `host` (and `port`, if not 993). `"enabled": false` skips an account. Names must stay the same once set, because they key the saved mailbox state.
+
+   `src/daily_brief/config.schema.json` describes every key, and editors that read `$schema` (VS Code, JetBrains) check the file as you type. The bot checks it at startup too. It also watches the file: a change takes effect within a minute, without a restart. If the new file is wrong, the bot sends the errors to the chat, each with its place (for example `config.mail[1].provider: must be one of ...`), and waits until the file is fixed.
 5. Start it:
    ```sh
    docker compose up -d --build

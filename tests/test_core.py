@@ -181,48 +181,60 @@ class StoreTest(unittest.TestCase):
 
 
 class ConfigTest(unittest.TestCase):
-    def test_accounts(self):
-        import os
-        from unittest import mock
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "c.json"
+        self.cfg = {"telegram": {"token": "1:x", "chat_id": 1},
+                    "llm": {"oauth_token": "sk"},
+                    "mail": [{"name": "Gmail muncă", "provider": "gmail", "user": "a@b.c", "password": "p1"},
+                             {"name": "Other", "host": "imap.x", "port": 143, "user": "u", "password": "p2"},
+                             {"name": "Yahoo", "provider": "yahoo", "user": "y", "password": "", "enabled": False}]}
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def load(self, change=None):
         from daily_brief import config
-        self.assertEqual(config.password_env_name("Gmail muncă"), "MAIL_PASSWORD_GMAIL_MUNCA")
-        self.assertEqual(config.password_env_name("mailbox.org"), "MAIL_PASSWORD_MAILBOX_ORG")
-        cfg = {"telegram": {"token": "t", "chat_id": 1}, "mail": [
-            {"name": "Gmail muncă", "provider": "gmail", "user": "a@b.c"},
-            {"name": "Other", "host": "imap.x", "port": 143, "user": "u", "password_env": "X_PW"}]}
+        c = json.loads(json.dumps(self.cfg))
+        if change:
+            change(c)
+        self.path.write_text(json.dumps(c))
+        return config.load(self.path)
 
-        def load(c):
-            path.write_text(json.dumps(c))
-            return config.load(path)
+    def test_accounts(self):
+        cfg = self.load()
+        a, b = cfg.accounts
+        self.assertEqual((a.host, a.password), ("imap.gmail.com", "p1"))
+        self.assertEqual((b.host, b.port, b.password), ("imap.x", 143, "p2"))
+        self.assertEqual((cfg.telegram_chat_id, cfg.llm.oauth_token), (1, "sk"))
 
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
-                os.environ, {"MAIL_PASSWORD_GMAIL_MUNCA": "p1", "X_PW": "p2"}):
-            path = Path(d) / "c.json"
-            a, b = load(cfg).accounts
-            off = json.loads(json.dumps(cfg))
-            off["mail"].append({"name": "Yahoo", "provider": "yahoo", "user": "y", "enabled": False})
-            self.assertEqual(len(load(off).accounts), 2)
-            self.assertEqual((a.host, a.password), ("imap.gmail.com", "p1"))
-            self.assertEqual((b.host, b.port, b.password), ("imap.x", 143, "p2"))
-            bad = json.loads(json.dumps(cfg))
-            bad["mail"][1]["name"] = "Gmail muncă"
-            with self.assertRaisesRegex(config.ConfigError, "own name"):
-                load(bad)
-            bad = json.loads(json.dumps(cfg))
-            bad["mail"][0]["provider"] = "aol"
-            bad["mail"][1]["port"] = "143"
-            bad["mail"][1]["pasword"] = "x"
-            del bad["mail"][1]["host"]
-            bad["digest"] = {"times": ["8:00"]}
-            with self.assertRaises(config.ConfigError) as e:
-                load(bad)
-            for text in ("config.mail[0].provider: must be one of", "config.mail[1].port: must be integer",
-                         "config.mail[1]: unknown key pasword", "config.mail[1]: needs provider or host",
-                         "config.digest.times[0]: '8:00' does not match"):
-                self.assertIn(text, str(e.exception))
-            path.write_text('{"telegram": {,}}')
-            with self.assertRaisesRegex(config.ConfigError, "line 1 column 15"):
-                config.load(path)
+    def test_errors_name_their_place(self):
+        from daily_brief import config
+
+        def break_it(c):
+            c["mail"][0]["provider"] = "aol"
+            c["mail"][1]["port"] = "143"
+            c["mail"][1]["pasword"] = "x"
+            del c["mail"][1]["host"]
+            del c["mail"][1]["password"]
+            c["digest"] = {"times": ["8:00"]}
+            c["telegram"]["chat_id"] = "1"
+        with self.assertRaises(config.ConfigError) as e:
+            self.load(break_it)
+        for text in ("config.mail[0].provider: must be one of", "config.mail[1].port: must be integer",
+                     "config.mail[1]: unknown key pasword", "config.mail[1]: needs provider or host",
+                     "config.mail[1]: password is missing", "config.digest.times[0]: '8:00' does not match",
+                     "config.telegram.chat_id: must be integer"):
+            self.assertIn(text, str(e.exception))
+        with self.assertRaisesRegex(config.ConfigError, "own name"):
+            self.load(lambda c: c["mail"][2].update(name="Other"))
+        with self.assertRaisesRegex(config.ConfigError, "time zone"):
+            self.load(lambda c: c.update(digest={"timezone": "Europe/Atlantis"}))
+        self.path.write_text('{"telegram": {,}}')
+        with self.assertRaisesRegex(config.ConfigError, "line 1 column 15"):
+            config.load(self.path)
+        with self.assertRaisesRegex(config.ConfigError, "cannot read"):
+            config.load(self.path.with_name("missing.json"))
 
     def test_schema_matches_providers(self):
         from daily_brief import config

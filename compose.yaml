@@ -5,7 +5,7 @@ services:
       network: host
     network_mode: host   # nothing listens; host DNS avoids bridge DNS problems on some hosts
     restart: unless-stopped
-    env_file: .env
     volumes:
-      - ./config.json:/config/config.json:ro
+      # The folder, not the file: editors that save by renaming would leave a file mount on the old copy.
+      - .:/config:ro
       - ./data:/app/data
