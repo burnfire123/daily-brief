@@ -123,15 +123,22 @@ class RenderTest(unittest.TestCase):
         self.assertIn("Oferte &lt;b&gt;", text)
         self.assertEqual(lines[-1], "+2 neimportante: 1 reclamă, 1 social")
         self.assertEqual(buttons[0], [("🗑 1", "d:3"), ("🗑 2", "d:2"), ("🗑 3", "d:4")])
-        self.assertEqual(buttons[1], [("🗑 Neimportante (1)", "dl:g1")])
+        self.assertEqual(buttons[1], [("👀 Arată-le", "sl:g1"), ("🗑 Neimportante (1)", "dl:g1")])
         self.assertEqual(buttons[2], [("✓ Păstrează restul", "ok:g1")])
 
-    def test_finished_digest_has_no_buttons(self):
+    def test_finished_digest_keeps_only_the_list_toggle(self):
         rows = [row(1, 5, "facturi", "plătește", "deleted"), row(2, 1, "reclama", "r", "deleted")]
         text, buttons = digest.render("g1", "H", rows)
         self.assertIn("<s>1. ❗<b>Lidl</b>: plătește</s>", text)
         self.assertIn("<s>+1 neimportante: 1 reclamă</s>", text)
-        self.assertEqual(buttons, [])
+        self.assertEqual(buttons, [[("👀 Arată-le", "sl:g1")]])
+        self.assertEqual(digest.render("g1", "H", rows[:1])[1], [])
+
+    def test_show_low(self):
+        rows = [row(1, 1, "spam_phishing", "Câștigi un iPhone"), row(2, 1, "reclama", "r", "deleted")]
+        text, buttons = digest.render("g1", "H", rows, show_low=True)
+        self.assertEqual(text.split("\n")[2:], ["· <b>Lidl</b>: Câștigi un iPhone", "<s>· <b>Lidl</b>: r</s>"])
+        self.assertEqual(buttons[0][0], ("🙈 Ascunde", "sl:g1"))
 
     def test_drop_name(self):
         self.assertEqual(digest.drop_name("Mama întreabă: vii?", "Mama"), "Întreabă: vii?")
@@ -156,8 +163,56 @@ class StoreTest(unittest.TestCase):
             s.set_group([i], "grp1")
             self.assertEqual([r["id"] for r in s.group_items("grp1")], [i])
             s.add_digest("grp1", "H")
-            self.assertEqual(s.digest_header("grp1"), "H")
-            self.assertIsNone(s.digest_header("nope"))
+            self.assertEqual((s.digest("grp1")["header"], s.digest("grp1")["show_low"]), ("H", 0))
+            s.toggle_show_low("grp1")
+            self.assertEqual(s.digest("grp1")["show_low"], 1)
+            self.assertIsNone(s.digest("nope"))
+
+    def test_adds_show_low_to_an_old_database(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            db = sqlite3.connect(Path(d) / "x.sqlite")
+            db.execute("CREATE TABLE digests (grp TEXT PRIMARY KEY, header TEXT NOT NULL)")
+            db.execute("INSERT INTO digests VALUES ('g', 'H')")
+            db.commit()
+            db.close()
+            self.assertEqual(Store(Path(d) / "x.sqlite").digest("g")["show_low"], 0)
+
+
+class ConfigTest(unittest.TestCase):
+    def test_accounts(self):
+        import os
+        from unittest import mock
+        from daily_brief import config
+        self.assertEqual(config.password_env_name("Gmail muncă"), "MAIL_PASSWORD_GMAIL_MUNCA")
+        self.assertEqual(config.password_env_name("mailbox.org"), "MAIL_PASSWORD_MAILBOX_ORG")
+        toml = """[telegram]
+token = "t"
+chat_id = 1
+[[mail]]
+name = "Gmail muncă"
+provider = "gmail"
+user = "a@b.c"
+[[mail]]
+name = "Other"
+host = "imap.x"
+port = 143
+user = "u"
+password_env = "X_PW"
+"""
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+                os.environ, {"MAIL_PASSWORD_GMAIL_MUNCA": "p1", "X_PW": "p2"}):
+            path = Path(d) / "c.toml"
+            path.write_text(toml)
+            a, b = config.load(path).accounts
+            self.assertEqual((a.host, a.password), ("imap.gmail.com", "p1"))
+            self.assertEqual((b.host, b.port, b.password), ("imap.x", 143, "p2"))
+            path.write_text(toml.replace('name = "Other"', 'name = "Gmail muncă"'))
+            with self.assertRaisesRegex(ValueError, "own name"):
+                config.load(path)
+            path.write_text(toml.replace('provider = "gmail"', 'provider = "aol"'))
+            with self.assertRaisesRegex(ValueError, "provider"):
+                config.load(path)
 
 
 class ScheduleTest(unittest.TestCase):

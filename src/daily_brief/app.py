@@ -67,25 +67,29 @@ class Bot:
         if action == "d":
             row = self.store.item(int(arg))
             group, rows = (row["grp"], [row]) if row else (None, [])
-        elif action in ("dl", "ok"):
+        elif action in ("dl", "ok", "sl"):
             group = arg
             rows = [r for r in self.store.group_items(group)
                     if action == "ok" or (r["importance"] or 3) <= digest.LOW_IMPORTANCE]
         else:
             return
-        header = self.store.digest_header(group) if group else None
-        if header is None:
+        entry = self.store.digest(group) if group else None
+        if entry is None:
             self.tg.answer_callback(cq["id"], "Digestul ăsta nu mai există.")
             return
 
         errors = []
-        if action == "ok":
+        if action == "sl":
+            self.store.toggle_show_low(group)
+            entry = self.store.digest(group)
+        elif action == "ok":
             for r in rows:
                 if r["status"] == "pending":
                     self.store.set_status(r["id"], "kept")
         else:
             _, errors = self.trash(rows)
-        text, buttons = digest.render(group, header, self.store.group_items(group))
+        text, buttons = digest.render(group, entry["header"], self.store.group_items(group),
+                                      bool(entry["show_low"]))
         self.tg.edit(msg["message_id"], text, buttons)
         self.tg.answer_callback(cq["id"], errors[0][:190] if errors else "")
 

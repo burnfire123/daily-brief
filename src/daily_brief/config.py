@@ -1,5 +1,7 @@
 import os
+import re
 import tomllib
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +38,40 @@ class Config:
     data_dir: Path = Path("data")
 
 
+# IMAP hosts for `provider`, so an account needs only name, provider and user.
+PROVIDERS = {
+    "gmail": "imap.gmail.com",  # also Google Workspace
+    "yahoo": "imap.mail.yahoo.com",
+    "mailbox.org": "imap.mailbox.org",
+    "outlook": "outlook.office365.com",
+    "icloud": "imap.mail.me.com",
+}
+
+
+def password_env_name(account_name: str) -> str:
+    """Default variable for an account's password: "Gmail muncă" reads MAIL_PASSWORD_GMAIL_MUNCA."""
+    ascii_name = unicodedata.normalize("NFKD", account_name).encode("ascii", "ignore").decode()
+    return "MAIL_PASSWORD_" + re.sub(r"[^A-Z0-9]+", "_", ascii_name.upper()).strip("_")
+
+
+def _mail_account(a: dict) -> MailAccount:
+    name = a["name"]
+    host = a.get("host") or PROVIDERS.get(a.get("provider", ""))
+    if not host:
+        raise ValueError(f"mail account {name}: set host, or provider to one of {', '.join(PROVIDERS)}")
+    if "password_env" not in a and "password" not in a:
+        a = {**a, "password_env": password_env_name(name)}
+    return MailAccount(
+        name=name,
+        host=host,
+        user=a["user"],
+        password=_secret(a, "password"),
+        port=int(a.get("port", 993)),
+        folder=a.get("folder", "INBOX"),
+        trash_folder=a.get("trash_folder"),
+    )
+
+
 def _secret(table: dict, key: str) -> str:
     env_name = table.get(f"{key}_env")
     if env_name:
@@ -53,18 +89,10 @@ def load(path: str | Path) -> Config:
         raw = tomllib.load(f)
 
     tg = raw.get("telegram", {})
-    accounts = [
-        MailAccount(
-            name=a["name"],
-            host=a["host"],
-            user=a["user"],
-            password=_secret(a, "password"),
-            port=int(a.get("port", 993)),
-            folder=a.get("folder", "INBOX"),
-            trash_folder=a.get("trash_folder"),
-        )
-        for a in raw.get("mail", [])
-    ]
+    accounts = [_mail_account(a) for a in raw.get("mail", [])]
+    names = [a.name for a in accounts]
+    if len(set(names)) != len(names):
+        raise ValueError("every mail account needs its own name: it keys the saved mailbox state")
     llm = LlmConfig(**raw.get("llm", {}))
     digest = raw.get("digest", {})
     return Config(

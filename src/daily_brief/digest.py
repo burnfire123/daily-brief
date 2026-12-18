@@ -66,7 +66,7 @@ def run(cfg: Config, store: Store, tg: Telegram, manual: bool = False) -> None:
     tg.send(*render(group, header, store.group_items(group)))
 
 
-def render(group: str, header: str, rows) -> tuple[str, list]:
+def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, list]:
     """The digest as one Telegram message, rebuilt from the store after every button press."""
     important = sorted((r for r in rows if _importance(r) > LOW_IMPORTANCE),
                        key=lambda r: (-_importance(r), r["id"]))
@@ -78,8 +78,7 @@ def render(group: str, header: str, rows) -> tuple[str, list]:
     item_buttons = []
     for n, r in enumerate(important, 1):
         mark = "❗" if _importance(r) >= 5 else ""
-        name = short_sender(r["sender"])
-        line = f"{n}. {mark}<b>{html.escape(name)}</b>: {html.escape(drop_name(r['summary'] or r['subject'], name))}"
+        line = f"{n}. {mark}{_line(r)}"
         if r["status"] == "deleted":
             line = f"<s>{line}</s>"
         elif r["status"] == "pending":
@@ -92,9 +91,15 @@ def render(group: str, header: str, rows) -> tuple[str, list]:
         line = html.escape(f"+{len(low)} neimportante: "
                            + ", ".join(f"{c} {k}" for k, c in counts.most_common()))
         lines.append(f"<s>{line}</s>" if all(r["status"] == "deleted" for r in low) else line)
+        if show_low:
+            for r in low:
+                line = f"· {_line(r)}"
+                lines.append(f"<s>{line}</s>" if r["status"] == "deleted" else line)
+        low_row = [("🙈 Ascunde" if show_low else "👀 Arată-le", f"sl:{group}")]
         pending_low = [r for r in low if r["status"] == "pending"]
         if pending_low:
-            buttons.append([(f"🗑 Neimportante ({len(pending_low)})", f"dl:{group}")])
+            low_row.append((f"🗑 Neimportante ({len(pending_low)})", f"dl:{group}"))
+        buttons.append(low_row)
     if any(r["status"] == "pending" for r in rows):
         buttons.append([("✓ Păstrează restul", f"ok:{group}")])
 
@@ -102,6 +107,11 @@ def render(group: str, header: str, rows) -> tuple[str, list]:
     if len(text) > 4000:
         text = text[:3990] + "\n…"
     return text, buttons
+
+
+def _line(r) -> str:
+    name = short_sender(r["sender"])
+    return f"<b>{html.escape(name)}</b>: {html.escape(drop_name(r['summary'] or r['subject'], name))}"
 
 
 def short_sender(sender: str) -> str:

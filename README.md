@@ -1,6 +1,6 @@
 # daily-brief
 
-A personal daily brief on Telegram. It reads new mail from several IMAP accounts, has Claude summarize each mail in a few words, and sends the digest to a Telegram bot as one message: one numbered line per mail, a 🗑 button per number, one button for all unimportant mail and one to keep the rest. Pressing a button edits the same message. A scheduled digest with no new mail sends nothing. Delete moves the mail to the account's Trash over IMAP, never deletes it for good.
+A personal daily brief on Telegram. It reads new mail from several IMAP accounts, has Claude summarize each mail in a few words, and sends the digest to a Telegram bot as one message: one numbered line per mail, a 🗑 button per number, one button that lists the unimportant mail (spam, ads) on demand, one to delete all of it and one to keep the rest. Pressing a button edits the same message. A scheduled digest with no new mail sends nothing. Delete moves the mail to the account's Trash over IMAP, never deletes it for good.
 
 Planned next sources: calendars (secret iCal URLs), open work to-dos from Notion, absences from absence.io.
 
@@ -20,12 +20,13 @@ If summarizing fails, the mailbox state is not advanced, so the same mail is pic
    ```sh
    PYTHONPATH=src python3 -m daily_brief chat-id <bot token>
    ```
-2. App passwords: Gmail (Google Account, Security, App passwords; needs 2FA) and Yahoo (Account security, Generate app password). mailbox.org uses the normal password.
+2. App passwords: Gmail (Google Account, Security, App passwords; needs 2FA; a Google Workspace admin may have turned IMAP or app passwords off) and Yahoo (Account security, External connections, Create app password). mailbox.org uses the normal password.
 3. Subscription token, on any machine with a browser:
    ```sh
    claude setup-token
    ```
 4. Copy `config.example.toml` to `config.toml` and `.env.example` to `.env`, fill both in, then `chmod 600 .env` and `mkdir data` (so the folder belongs to you, not to root).
+   Every `[[mail]]` block in `config.toml` is one account, so a second Gmail is one more block. `provider` fills in the IMAP host, and the password is read from `MAIL_PASSWORD_<NAME>` in `.env` (the name in capitals, anything but letters and digits as `_`: `Gmail muncă` reads `MAIL_PASSWORD_GMAIL_MUNCA`). Restart the bot after changing either file. Names must stay the same afterwards, because they key the saved mailbox state.
 5. Start it:
    ```sh
    docker compose up -d --build

@@ -16,21 +16,30 @@ model = "haiku"
 batch_size = 40
 timeout_s = 300
 
+# One block per account; add as many as you like, then restart the bot.
+# provider fills in the IMAP host (gmail, yahoo, mailbox.org, outlook, icloud);
+# for any other server set host = "..." instead (and port, if not 993).
+# The password comes from MAIL_PASSWORD_<NAME> in .env, the name in capitals with
+# anything but letters and digits as "_": "Gmail muncă" reads MAIL_PASSWORD_GMAIL_MUNCA.
+# password_env = "..." picks another variable.
+
 [[mail]]
 name = "Gmail"
-host = "imap.gmail.com"
+provider = "gmail"
 user = "you@gmail.com"
-password_env = "GMAIL_APP_PASSWORD"
+
+[[mail]]
+name = "Gmail muncă"
+provider = "gmail"           # Google Workspace too, if the admin allows IMAP and app passwords
+user = "you@company.com"
 
 [[mail]]
 name = "Yahoo"
-host = "imap.mail.yahoo.com"
+provider = "yahoo"
 user = "you@yahoo.com"
-password_env = "YAHOO_APP_PASSWORD"
 
 [[mail]]
 name = "mailbox.org"
-host = "imap.mailbox.org"
+provider = "mailbox.org"
 user = "you@example.org"
-password_env = "MAILBOX_ORG_PASSWORD"
 # trash_folder = "Trash"     # only if the server does not mark its trash folder (\Trash)

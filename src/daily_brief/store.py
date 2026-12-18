@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE TABLE IF NOT EXISTS digests (
     grp TEXT PRIMARY KEY,
-    header TEXT NOT NULL
+    header TEXT NOT NULL,
+    show_low INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -35,6 +36,10 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(digests)")}
+        if "show_low" not in columns:
+            self.db.execute("ALTER TABLE digests ADD COLUMN show_low INTEGER NOT NULL DEFAULT 0")
+            self.db.commit()
 
     def mailbox_state(self, account: str) -> tuple[int | None, int | None]:
         row = self.db.execute("SELECT uidvalidity, last_uid FROM mailbox_state WHERE account = ?",
@@ -79,6 +84,9 @@ class Store:
         self.db.execute("INSERT INTO digests (grp, header) VALUES (?, ?)", (group, header))
         self.db.commit()
 
-    def digest_header(self, group: str) -> str | None:
-        row = self.db.execute("SELECT header FROM digests WHERE grp = ?", (group,)).fetchone()
-        return row["header"] if row else None
+    def digest(self, group: str) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM digests WHERE grp = ?", (group,)).fetchone()
+
+    def toggle_show_low(self, group: str) -> None:
+        self.db.execute("UPDATE digests SET show_low = 1 - show_low WHERE grp = ?", (group,))
+        self.db.commit()
