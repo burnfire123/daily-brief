@@ -395,7 +395,8 @@ def main() -> None:
     a = command("accounts", "log in to every account and count its recent mail")
     a.add_argument("--days", type=int, default=1)
     command("monitor", "print what /monitor shows in the chat")
-    command("notion-tools", "list the tools of the Notion MCP server (after /notion)")
+    nt = command("notion-tools", "list the tools of the Notion MCP server (after /notion)")
+    nt.add_argument("tool", nargs="?", help="print this tool's whole description and input schema")
     nc = command("notion-call", "call one Notion MCP tool and print its answer")
     nc.add_argument("tool")
     nc.add_argument("arguments", help="JSON object")
@@ -433,6 +434,12 @@ def main() -> None:
         with NotionMcp(NotionAuth(cfg.data_dir / "notion-oauth.json")) as mcp:
             if args.cmd == "notion-call":
                 print(mcp.call(args.tool, json.loads(args.arguments)))
+            elif args.tool:
+                t = next((t for t in mcp.tools() if t["name"] == args.tool), None)
+                if t is None:
+                    raise SystemExit(f"no tool {args.tool}")
+                print(t.get("description", ""))
+                print(json.dumps(t.get("inputSchema", {}), indent=2, ensure_ascii=False))
             else:
                 for t in mcp.tools():
                     print(f"{t['name']}: {t.get('description', '').splitlines()[0][:150]}")

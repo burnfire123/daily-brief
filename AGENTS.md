@@ -11,7 +11,7 @@ A personal digest bot: it reads new mail from several IMAP accounts, has Claude 
 | Build the image | `docker build -t daily-brief .` |
 | Helpers inside the running container (on the server, in `~/daily-brief`) | `docker-compose exec daily-brief daily-brief <command>` |
 
-Container commands (`daily-brief --help`): `accounts [--days N]` logs in to every account and counts its recent mail; `digest [--days N] [--account NAME]` sends a digest now, with `--days` every mail of the last N days, also those already shown; `monitor` prints what `/monitor` shows; `notify TEXT` writes to the chat.
+Container commands (`daily-brief --help`): `accounts [--days N]` logs in to every account and counts its recent mail; `digest [--days N] [--account NAME]` sends a digest now, with `--days` every mail of the last N days, also those already shown; `monitor` prints what `/monitor` shows; `notify TEXT` writes to the chat; `notion-tools [TOOL]` lists the Notion MCP tools or prints one's input schema, `notion-call TOOL JSON` calls one.
 
 Chat commands: `/digest`, `/digest N` (the same look-back), `/ore HH:MM ...` or `/ore off` (writes `digest.times`), `/monitor` (version, account logins, model consumption, database size), `/help`. They are registered as the bot's menu with `setMyCommands` at startup; a new command goes into `COMMANDS`, `on_message` and `help_text` in `app.py`.
 
