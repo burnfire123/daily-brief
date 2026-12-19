@@ -1,8 +1,8 @@
+# The server's compose file. deploy/update.sh copies it out of each new image into
+# ~/daily-brief and runs the image it tagged daily-brief:deployed; nothing is built there.
 services:
   daily-brief:
-    build:
-      context: .
-      network: host
+    image: daily-brief:deployed
     network_mode: host   # nothing listens; host DNS avoids bridge DNS problems on some hosts
     restart: unless-stopped
     volumes:

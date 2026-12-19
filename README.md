@@ -17,7 +17,7 @@ Planned next sources: calendars (secret iCal URLs), open work to-dos from Notion
 5. **Send.** One Telegram message: important mails numbered by importance and grouped by account, unimportant ones (importance 1, mostly spam and ads) as one counted line. Then a second message with the model's tokens, time and API-equivalent price.
 6. **Buttons.** 🗑 n moves mail n to the account's Trash over IMAP and marks it `deleted`; 🗑 Neimportante does that for all unimportant ones; 👀 lists them; ✓ marks the rest `kept`. After each press the message is rebuilt from the database and edited in place.
 7. **Config.** `config/config.json` is checked when the bot starts and whenever the file changes; the bot then restarts its loop with the new settings, or reports the errors in the chat and waits for a fixed file.
-8. **Deploy.** A push to `main` runs the tests and the image build; when they pass, the server picks up the `release` branch within 5 minutes and restarts the container.
+8. **Deploy.** A push to `main` runs the tests and the image build; when they pass, CI pushes the image to a private registry (Amazon ECR), and the server pulls it within 5 minutes and restarts the container.
 
 ## How it works
 
@@ -46,9 +46,11 @@ If summarizing fails, the mailbox state is not advanced, so the same mail is pic
    `src/daily_brief/config.schema.json` describes every key, and editors that read `$schema` (VS Code, JetBrains) check the file as you type. The bot checks it at startup too. It also watches the file: a change takes effect within a minute, without a restart. If the new file is wrong, the bot sends the errors to the chat, each with its place (for example `config.mail[1].provider: must be one of ...`), and waits until the file is fixed.
 5. Start it:
    ```sh
-   docker compose up -d --build
-   docker compose logs -f
+   docker build --network host -t daily-brief:deployed .
+   docker compose -f deploy/compose.yaml --project-directory . up -d
+   docker compose -f deploy/compose.yaml --project-directory . logs -f
    ```
+   The home server runs the image CI builds instead (see CI/CD).
 
 The image pins Claude Code 2.1.112, the last release that runs on Node. Later releases are native binaries that need a CPU with AVX. On a CPU with AVX, pass a newer version with `--build-arg CLAUDE_CODE_VERSION=...`. The container uses the host network, because Docker's bridge DNS failed on the home server.
 
@@ -64,7 +66,7 @@ docker compose exec daily-brief daily-brief digest --account "Gmail muncă" --da
 docker compose exec daily-brief daily-brief notify "test"
 ```
 
-On the old home server the command is `docker-compose`.
+On the old home server the command is `docker-compose`, run in `~/daily-brief`.
 
 In the chat: `/digest`, `/digest 7` (the last 7 days, also mail already shown), `/ore 07:30 19:00` (the digest times; `/ore off` stops them), `/monitor` and `/help`. After a digest that called the model, a second message shows its tokens, time and API-equivalent price with the month's and all-time totals; the subscription covers it, nothing is billed.
 
@@ -84,15 +86,29 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 
 ## CI/CD
 
-`.github/workflows/ci.yml` runs the tests (on Python 3.11, as in the image) and builds the image on every pull request and push. On `main`, once both pass, it moves the `release` branch to that commit.
+`.github/workflows/ci.yml` runs the tests (on Python 3.11, as in the image) and builds the image on every pull request and push. On `main`, once both pass, it pushes the image to Amazon ECR as `release` and as the commit's hash. It signs in to AWS with GitHub's OIDC token and a role that may only push to that repository; no AWS key is stored in GitHub. The registry keeps the last 5 images. Layers come from the GitHub Actions cache, so a version that only changes the code adds a few KB, and the registry costs about 2 cents a month.
 
-The server pulls; GitHub never connects to it. There, the app folder is a clone of this repository with a read-only deploy key, and cron runs `deploy/update.sh` every 5 minutes. When `release` has moved, the script checks it out, rebuilds and restarts the container, and reports the result in the chat. If the build fails, the old container keeps running and the same commit is not tried again; the next fix pushed to `main` is. `config/config.json` and `data/` are not in git, so the update leaves them alone.
+The server pulls; GitHub never connects to it, and there is no clone of the repository there. `~/daily-brief` holds `update.sh`, `compose.yaml`, `image` (the registry URL), `config/` and `data/`. Cron runs `update.sh` every 5 minutes. It runs `docker pull`, which only compares the manifest's hash when nothing changed. When there is a new image, the script copies the next `compose.yaml` and `update.sh` out of it, restarts the container on it and reports the result in the chat. If the new container does not stay up for 20 seconds, the old image runs again and the new one is skipped until CI pushes another. The server signs in to ECR with an access key of an IAM user that may only pull from that repository, through Docker's ECR credential helper.
+
+`infra/` is the Terraform for the registry, the CI role and the server's user, with its state in its own S3 bucket. `infra/terraform.tfvars` (git-ignored) sets `account_id`, so no account ID is in this repository; CI gets it from the `AWS_ACCOUNT_ID` secret.
 
 ```sh
-# on the server, once
-ssh-keygen -t ed25519 -N '' -f ~/.ssh/daily_brief_deploy     # add the .pub as a read-only deploy key
-git clone -c core.sshCommand='ssh -i ~/.ssh/daily_brief_deploy' -b release git@github.com:burnfire123/daily-brief.git
-(crontab -l; echo '*/5 * * * * ~/daily-brief/deploy/update.sh') | crontab -
+# infra, from a machine with the AWS profile `personal`
+cd infra && eval "$(aws configure export-credentials --profile personal --format env)"
+terraform init && terraform apply
+
+# the server's key, written straight to the server, never shown
+aws iam create-access-key --user-name daily-brief-server --profile personal \
+  --query '[AccessKey.AccessKeyId,AccessKey.SecretAccessKey]' --output text \
+  | ssh server 'read id secret; mkdir -p ~/.aws; umask 077; printf "[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n" "$id" "$secret" > ~/.aws/credentials'
+
+# on the server, once: the credential helper without root, from the Debian package
+cd /tmp && apt-get download amazon-ecr-credential-helper && dpkg-deb -x amazon-ecr-credential-helper_*.deb ecr \
+  && mkdir -p ~/.local/bin && cp ecr/usr/bin/docker-credential-ecr-login ~/.local/bin/
+# ~/.docker/config.json: {"credHelpers": {"<registry host>": "ecr-login"}}
+mkdir -p ~/daily-brief && cd ~/daily-brief && echo "<terraform output image>" > image
+# first run: copy deploy/update.sh here, then it keeps itself current
+(crontab -l; echo '*/5 * * * * $HOME/daily-brief/update.sh >>$HOME/daily-brief/data/cron.log 2>&1') | crontab -
 ```
 
 ## For AI agents

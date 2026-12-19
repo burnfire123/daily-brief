@@ -19,7 +19,7 @@ After each digest that called the model, a second message reports its tokens, ti
 
 ## Deploying
 
-Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests and builds the image, then moves the `release` branch; the server's cron runs `deploy/update.sh` every 5 minutes, which rebuilds the container and reports the result in the chat. Push to `main` only what may run on the server. Nothing connects from GitHub to the server.
+Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests and builds the image, then pushes it to Amazon ECR as `release` (OIDC role, no stored AWS key). The server's cron runs `update.sh` every 5 minutes: `docker pull` compares the manifest's hash, and a new image is started, kept only if it stays up, and reported in the chat. Each image carries the server's next `deploy/compose.yaml` and `deploy/update.sh`, so changes to them deploy like code. Push to `main` only what may run on the server. Nothing connects from GitHub to the server, and the server has no clone of the repository. `infra/` is the Terraform (ECR, CI role, the server's pull-only IAM user; state in its own bucket); keep AWS account IDs out of the repository (`infra/terraform.tfvars` is git-ignored, CI reads the `AWS_ACCOUNT_ID` secret).
 
 ## Rules
 
@@ -31,7 +31,7 @@ Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests
 - The model only gets sender, subject and the first `body_chars` characters of each mail, with no tools. Only the buttons act on mailboxes.
 - Account names key the saved mailbox state and stored items; renaming an account makes it start over from `first_run_days`.
 - Claude Code is pinned to 2.1.112 in the Dockerfile: later releases are native binaries that need AVX, which the server CPUs lack. Don't bump it unless the target hardware changed.
-- The server's Docker bridge DNS is broken, so `compose.yaml` uses the host network for build and run. Keep it.
+- The server's Docker bridge DNS is broken, so `deploy/compose.yaml` runs the container on the host network. Keep it.
 - The digest is one compact message that is edited in place after each button press (`digest.render`); keep it short, the owner asked for that. Telegram limits: 4096 characters per message, callback data 64 bytes.
 
 ## Layout
@@ -43,5 +43,6 @@ Merging into `main` is deploying. CI (`.github/workflows/ci.yml`) runs the tests
 - `src/daily_brief/store.py`: SQLite in `data/` (mailbox positions, items, digests and which items each shows, usage).
 - `src/daily_brief/config.py` + `config.schema.json`: loading and validation.
 - `src/daily_brief/sources/notion.py`: OAuth sign-in and a minimal MCP client for Notion's hosted MCP server (tokens in `data/notion-oauth.json`, runtime state like the database, not config).
-- `deploy/update.sh`: the server side of CD.
+- `deploy/update.sh`, `deploy/compose.yaml`: the server side of CD, shipped inside the image.
+- `infra/`: Terraform for the registry and the AWS access of CI and the server.
 - Planned sources (not started): calendars, open work to-dos from Notion, absences from absence.io; each would go into `src/daily_brief/sources/`.

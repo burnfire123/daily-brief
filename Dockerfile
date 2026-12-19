@@ -22,5 +22,11 @@ ENV DISABLE_AUTOUPDATER=1 \
     DAILY_BRIEF_CONFIG=/config/config.json
 
 COPY --chown=node src /app/src
+# The server copies these out of each new image (deploy/update.sh).
+COPY deploy /app/deploy
+
+# Shown by /monitor and in the deploy notice: short hash, subject and time of the commit.
+ARG VERSION=dev
+LABEL daily-brief.version=$VERSION
 
 CMD ["daily-brief", "run"]
