@@ -6,7 +6,9 @@ A personal daily brief on Telegram. It reads new mail from several IMAP accounts
 
 The picture is `preview --html` on the test mails, a real Haiku run laid out as Telegram shows it.
 
-Planned next sources: calendars (secret iCal URLs), open work to-dos from Notion, absences from absence.io. Notion is reached through its hosted MCP server with OAuth, since the work workspace allows no integration token: `/notion` in the chat signs in, `daily-brief notion-tools` and `notion-call` try its tools. Its tokens live in `data/notion-oauth.json`; nothing reads Notion in the digest yet.
+Under the mail, the digest lists the open to-dos of a Notion to-do database (Notion's "To-do list" template: Task name, Status, Due date), each linking to its page, those in progress first, then by due date. Notion is reached through its hosted MCP server with OAuth, since the work workspace allows no integration token: `/notion` in the chat signs in, and `notion.todo` in the config names the database's data source (`collection://...`). Without either, the digest has no to-do part. `daily-brief notion-tools` and `notion-call` try the server's tools. The tokens live in `data/notion-oauth.json`.
+
+Planned next sources: calendars (secret iCal URLs), absences from absence.io.
 
 ## Flow
 
@@ -14,7 +16,7 @@ Planned next sources: calendars (secret iCal URLs), open work to-dos from Notion
 2. **Collect.** For every enabled account the bot logs in over IMAP and asks for the UIDs above the last one it saw (the first time: the last `first_run_days` days). Each mail is read with `BODY.PEEK`, so it stays unread, and cut to sender, subject and the first `body_chars` characters. Mails already stored are skipped. `/digest N` instead takes every mail of the last N days still in the inbox and reuses the stored summaries.
 3. **Summarize.** All new mails go to Claude Haiku in batches of `batch_size`, through `claude -p` on the subscription, with no tools, no thinking and a JSON schema: per mail a category, an importance from 1 to 5 and a summary of at most 8 words. If this fails, the saved positions are not advanced and the next digest tries the same mails again.
 4. **Store.** Mails and summaries go into SQLite (`data/daily-brief.sqlite`) with status `pending`, and the positions per account move forward. The digest gets an id, and a table records which mails it shows.
-5. **Send.** One Telegram message: important mails numbered by importance and grouped by account, unimportant ones (importance 1, mostly spam and ads) as one counted line. Then a second message with the model's tokens, time and API-equivalent price.
+5. **Send.** One Telegram message: important mails numbered by importance and grouped by account, unimportant ones (importance 1, mostly spam and ads) as one counted line, then the open Notion to-dos (read at sending time and kept with the digest, so button presses do not read Notion again). Then a second message with the model's tokens, time and API-equivalent price.
 6. **Buttons.** 🗑 n moves mail n to the account's Trash over IMAP and marks it `deleted`; 🗑 Neimportante does that for all unimportant ones; 👀 lists them; ✓ marks the rest `kept`. After each press the message is rebuilt from the database and edited in place.
 7. **Config.** `config/config.json` is checked when the bot starts and whenever the file changes; the bot then restarts its loop with the new settings, or reports the errors in the chat and waits for a fixed file.
 8. **Deploy.** A push to `main` runs the tests and the image build; when they pass, CI pushes the image to a private registry (Amazon ECR), and the server pulls it within 5 minutes and restarts the container.

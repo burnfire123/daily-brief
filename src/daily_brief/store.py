@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE TABLE IF NOT EXISTS digests (
     grp TEXT PRIMARY KEY,
     header TEXT NOT NULL,
-    show_low INTEGER NOT NULL DEFAULT 0
+    show_low INTEGER NOT NULL DEFAULT 0,
+    footer TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -56,6 +57,8 @@ class Store:
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(digests)")}
         if "show_low" not in columns:
             self.db.execute("ALTER TABLE digests ADD COLUMN show_low INTEGER NOT NULL DEFAULT 0")
+        if "footer" not in columns:
+            self.db.execute("ALTER TABLE digests ADD COLUMN footer TEXT NOT NULL DEFAULT ''")
         # A mail can be in several digests (/digest N shows old ones again); items.grp held only one.
         self.db.execute("INSERT OR IGNORE INTO digest_items SELECT grp, id FROM items WHERE grp IS NOT NULL")
         self.db.commit()
@@ -105,8 +108,8 @@ class Store:
             "SELECT items.* FROM items JOIN digest_items ON digest_items.item_id = items.id "
             "WHERE digest_items.grp = ? ORDER BY items.id", (group,)).fetchall()
 
-    def add_digest(self, group: str, header: str) -> None:
-        self.db.execute("INSERT INTO digests (grp, header) VALUES (?, ?)", (group, header))
+    def add_digest(self, group: str, header: str, footer: str = "") -> None:
+        self.db.execute("INSERT INTO digests (grp, header, footer) VALUES (?, ?, ?)", (group, header, footer))
         self.db.commit()
 
     def add_usage(self, group: str, mails: int, u) -> None:

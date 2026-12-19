@@ -2,12 +2,13 @@ import html
 import logging
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from . import llm
 from .config import Config
 from .sources.mail import Mail, MailSource
+from .sources.notion import NotionAuth, NotionMcp, Todo, open_todos
 from .store import Store
 from .telegram import Telegram
 
@@ -19,6 +20,7 @@ CATEGORY_LABELS = {
     "tehnic": "Tehnic", "social": "Social", "reclama": "Reclamă", "spam_phishing": "Spam/phishing",
 }
 LOW_IMPORTANCE = 1
+TODOS_SHOWN = 10
 
 
 def collect(cfg: Config, store: Store) -> tuple[list[tuple[str, int, int, list[Mail]]], list[str]]:
@@ -93,13 +95,52 @@ def _send(cfg, store, tg, ids, errors, usage, summarized: int, title: str = "") 
     store.set_group(ids, group)
     now = datetime.now(ZoneInfo(cfg.timezone))
     header = f"📬 <b>{now:%d.%m %H:%M}</b>" + (f" · {title}" if title else "")
-    for err in errors:
+    footer, notion_error = todos_block(cfg, now.date())
+    for err in errors + ([notion_error] if notion_error else []):
         header += f"\n⚠️ {html.escape(err)[:300]}"
-    store.add_digest(group, header)
-    tg.send(*render(group, header, store.group_items(group)))
+    store.add_digest(group, header, footer)
+    tg.send(*render(group, header, store.group_items(group), footer=footer))
     if usage:
         store.add_usage(group, summarized, usage)
         tg.send(usage_text(summarized, usage, store.usage_total(month_start(now)), store.usage_total()))
+
+
+def read_todos(cfg: Config) -> tuple[list[Todo] | None, str | None]:
+    """The open Notion to-dos, or None without a to-do database in the config or a /notion
+    sign-in; and an error if reading them failed."""
+    auth = NotionAuth(cfg.data_dir / "notion-oauth.json")
+    if not cfg.notion_todo or not auth.signed_in:
+        return None, None
+    try:
+        with NotionMcp(auth) as mcp:
+            return open_todos(mcp, cfg.notion_todo), None
+    except Exception as e:
+        log.exception("reading the Notion to-dos failed")
+        return None, f"Notion: {e}"
+
+
+def todos_block(cfg: Config, today: date) -> tuple[str, str | None]:
+    """The open to-dos for the end of the digest, and an error to show in its header."""
+    todos, error = read_todos(cfg)
+    return render_todos(todos or [], today), error
+
+
+def render_todos(todos: list[Todo], today: date) -> str:
+    if not todos:
+        return ""
+    lines = [f"📝 <b>To-do</b> ({len(todos)})"]
+    for t in todos[:TODOS_SHOWN]:
+        name = t.name if len(t.name) <= 90 else t.name[:89] + "…"
+        line = f'• <a href="{html.escape(t.url)}">{html.escape(name)}</a>'
+        if t.status == "In progress":
+            line += " · în lucru"
+        if t.due:
+            due = date.fromisoformat(t.due[:10])
+            line += f" · {'❗' if due <= today else ''}{due:%d.%m}"
+        lines.append(line)
+    if len(todos) > TODOS_SHOWN:
+        lines.append(f"+{len(todos) - TODOS_SHOWN} în Notion")
+    return "\n".join(lines)
 
 
 def month_start(now: datetime) -> str:
@@ -134,7 +175,7 @@ def usd(x: float) -> str:
     return f"{x:.3f} $".replace(".", ",")
 
 
-def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, list]:
+def render(group: str, header: str, rows, show_low: bool = False, footer: str = "") -> tuple[str, list]:
     """The digest as one Telegram message, rebuilt from the store after every button press."""
     important = _by_account([r for r in rows if _importance(r) > LOW_IMPORTANCE])
     low = _by_account([r for r in rows if _importance(r) <= LOW_IMPORTANCE])
@@ -178,8 +219,11 @@ def render(group: str, header: str, rows, show_low: bool = False) -> tuple[str, 
         buttons.append([("✓ Păstrează restul", f"ok:{group}")])
 
     text = "\n".join(lines)
-    if len(text) > 4000:
-        text = text[:3990] + "\n…"
+    room = 4000 - (len(footer) + 2 if footer else 0)
+    if len(text) > room:
+        text = text[:room - 10] + "\n…"
+    if footer:
+        text += "\n\n" + footer
     return text, buttons
 
 

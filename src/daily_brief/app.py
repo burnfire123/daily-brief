@@ -114,7 +114,7 @@ class Bot:
         else:
             _, errors = self.trash(rows)
         text, buttons = digest.render(group, entry["header"], self.store.group_items(group),
-                                      bool(entry["show_low"]))
+                                      bool(entry["show_low"]), entry["footer"])
         self.tg.edit(msg["message_id"], text, buttons)
         self.tg.answer_callback(cq["id"], errors[0][:190] if errors else "")
 
@@ -209,6 +209,11 @@ class Bot:
                     lines.append(f"✓ {html.escape(a.name)}: {src.count_since(1)}")
             except Exception as e:
                 lines.append(f"✗ {html.escape(a.name)}: {html.escape(str(e))[:150]}")
+        if self.cfg.notion_todo:
+            todos, error = digest.read_todos(self.cfg)
+            lines.append(f"✗ {html.escape(error)[:150]}" if error
+                         else "– Notion: neconectat, trimite /notion" if todos is None
+                         else f"✓ Notion: {len(todos)} to-do deschise")
         today = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
         lines += ["", "<b>Consum</b> (preț API, inclus în abonament)"]
         for label, since in (("Azi", f"{today:%Y-%m-%d %H:%M:%S}"),

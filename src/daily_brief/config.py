@@ -36,6 +36,7 @@ class Config:
     timezone: str = "Europe/Berlin"
     first_run_days: int = 3
     body_chars: int = 300
+    notion_todo: str | None = None  # collection:// URL of the to-do database
     data_dir: Path = Path("data")
     path: Path | None = None  # the file it was loaded from
 
@@ -131,6 +132,7 @@ def load(path: str | Path) -> Config:
         timezone=digest.get("timezone", "Europe/Berlin"),
         first_run_days=digest.get("first_run_days", 3),
         body_chars=digest.get("body_chars", 300),
+        notion_todo=raw.get("notion", {}).get("todo"),
         data_dir=Path(raw.get("data_dir", "data")),
         path=Path(path),
     )

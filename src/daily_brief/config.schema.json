@@ -87,6 +87,18 @@
         }
       }
     },
+    "notion": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional. Open to-dos at the end of each digest, once /notion has signed in; nothing is read from Notion without it.",
+      "properties": {
+        "todo": {
+          "type": "string",
+          "pattern": "^collection://",
+          "description": "The to-do database's data source (Notion's \"To-do list\" template: Task name, Status, Due date). `daily-brief notion-call notion-fetch '{\"id\": \"<database page id>\"}'` shows it."
+        }
+      }
+    },
     "mail": {
       "type": "array",
       "description": "One entry per account.",

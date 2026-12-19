@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 
 BASE = "https://mcp.notion.com"
@@ -144,3 +145,25 @@ class NotionMcp:
         if result.get("isError"):
             raise NotionError(f"{name}: {text[:300]}")
         return text
+
+
+@dataclass
+class Todo:
+    name: str
+    status: str
+    due: str | None  # ISO date or datetime
+    url: str
+
+
+def open_todos(mcp: NotionMcp, data_source: str) -> list[Todo]:
+    """The rows of a to-do database (Notion's "To-do list" template: Task name, Status, Due date)
+    whose Status is not in the complete group: those in progress first, then by due date."""
+    text = mcp.call("notion-query-data-sources", {"data": {
+        "mode": "rows", "data_source_url": data_source, "limit": 100,
+        "filter_properties": ["Task name", "Status", "Due date"],
+        "filter": {"type": "group", "operator": "and", "filters": [{
+            "type": "property", "property": "Status", "propertyType": "status",
+            "operator": "status_is_not", "value": {"type": "is_group", "value": "complete"}}]}}})
+    todos = [Todo(r.get("Task name") or "(fără titlu)", r.get("Status") or "", r.get("date:Due date:start"), r["url"])
+             for r in json.loads(text)["results"]]
+    return sorted(todos, key=lambda t: (t.status != "In progress", t.due or "9999"))

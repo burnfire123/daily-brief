@@ -379,3 +379,62 @@ class ScheduleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotionTodosTest(unittest.TestCase):
+    def test_open_todos_asks_for_unfinished_rows_and_sorts_them(self):
+        from daily_brief.sources.notion import open_todos
+
+        class Mcp:
+            def call(self, name, arguments):
+                self.name, self.arguments = name, arguments
+                return json.dumps({"results": [
+                    {"Task name": "Later", "Status": "Not started", "url": "u1"},
+                    {"Task name": "Soon", "Status": "Not started", "date:Due date:start": "2026-12-20", "url": "u2"},
+                    {"Task name": "Busy", "Status": "In progress", "url": "u3"},
+                ], "has_more": False})
+
+        mcp = Mcp()
+        todos = open_todos(mcp, "collection://abc")
+        self.assertEqual([t.name for t in todos], ["Busy", "Soon", "Later"])
+        status = mcp.arguments["data"]["filter"]["filters"][0]
+        self.assertEqual((status["operator"], status["value"]["value"]), ("status_is_not", "complete"))
+        self.assertEqual(mcp.arguments["data"]["data_source_url"], "collection://abc")
+
+    def test_render_marks_progress_and_due_dates_and_caps_the_list(self):
+        from datetime import date
+        from daily_brief.sources.notion import Todo
+        todos = [Todo("Write <report>", "In progress", None, "https://n/1"),
+                 Todo("Pay", "Not started", "2026-12-18", "https://n/2"),
+                 Todo("Plan", "Not started", "2026-12-24T10:00:00", "https://n/3")]
+        todos += [Todo(f"T{i}", "Not started", None, f"https://n/x{i}") for i in range(9)]
+        lines = digest.render_todos(todos, date(2026, 12, 19)).split("\n")
+        self.assertEqual(lines[0], "📝 <b>To-do</b> (12)")
+        self.assertEqual(lines[1], '• <a href="https://n/1">Write &lt;report&gt;</a> · în lucru')
+        self.assertEqual(lines[2], '• <a href="https://n/2">Pay</a> · ❗18.12')
+        self.assertEqual(lines[3], '• <a href="https://n/3">Plan</a> · 24.12')
+        self.assertEqual(lines[-1], "+2 în Notion")
+        self.assertEqual(digest.render_todos([], date(2026, 12, 19)), "")
+
+    def test_footer_stays_when_the_mail_part_is_cut(self):
+        rows = [row(i, 3, "personal", "x" * 200) for i in range(40)]
+        text, _ = digest.render("g", "📬", rows, footer="📝 <b>To-do</b> (1)\n• a")
+        self.assertTrue(text.endswith("\n\n📝 <b>To-do</b> (1)\n• a"))
+        self.assertLessEqual(len(text), 4000)
+
+    def test_without_config_or_sign_in_nothing_is_read(self):
+        from datetime import date
+        from daily_brief.config import Config
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Config("1:x", 1, [], data_dir=Path(d))
+            self.assertEqual(digest.todos_block(cfg, date(2026, 12, 19)), ("", None))
+            cfg = dataclasses.replace(cfg, notion_todo="collection://abc")
+            self.assertEqual(digest.read_todos(cfg), (None, None))
+
+    def test_store_keeps_the_footer(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d) / "db.sqlite")
+            store.add_digest("g", "h", "📝 todo")
+            self.assertEqual(store.digest("g")["footer"], "📝 todo")
+            store.add_digest("g2", "h")
+            self.assertEqual(store.digest("g2")["footer"], "")
